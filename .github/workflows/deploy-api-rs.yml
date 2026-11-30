@@ -240,6 +240,10 @@ jobs:
           SUPPORT_SENDER_TOKEN: ${{ secrets.SUPPORT_SENDER_TOKEN }}
           SUPPORT_CONTROL_BOT_TOKEN: ${{ secrets.SUPPORT_CONTROL_BOT_TOKEN }}
           SUPPORT_CONTROL_OWNER_ID: ${{ secrets.SUPPORT_CONTROL_OWNER_ID }}
+          CRYPTO_SUB_SIGNER_PRIVATE_KEY: ${{ secrets.CRYPTO_SUB_SIGNER_PRIVATE_KEY }}
+          CRYPTO_SUB_KEEPER_PRIVATE_KEY: ${{ secrets.CRYPTO_SUB_KEEPER_PRIVATE_KEY }}
+          CRYPTO_SUB_SESSION_SECRET: ${{ secrets.CRYPTO_SUB_SESSION_SECRET }}
+          BASE_RPC_URLS: ${{ secrets.BASE_RPC_URLS }}
         run: |
           SERVER_ID="${{ matrix.server.id }}"
           SERVER_HOST="${{ matrix.server.host }}"
@@ -298,6 +302,23 @@ jobs:
               [[ "$SUPPORT_CONTROL_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ && "$SUPPORT_CONTROL_OWNER_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid support control notification configuration' >&2; exit 1; }
               printf '\nSUPPORT_CONTROL_BOT_TOKEN=%s\nSUPPORT_CONTROL_OWNER_ID=%s\n' "$SUPPORT_CONTROL_BOT_TOKEN" "$SUPPORT_CONTROL_OWNER_ID" >> .env.tmp
             fi
+          # EVM crypto auto-subscription credentials & RPC endpoints (never committed to .env.prod).
+          if [[ -n "$CRYPTO_SUB_SIGNER_PRIVATE_KEY" ]]; then
+            [[ "$CRYPTO_SUB_SIGNER_PRIVATE_KEY" =~ ^0x[0-9a-fA-F]{64}$ ]] || { echo 'Invalid CRYPTO_SUB_SIGNER_PRIVATE_KEY format' >&2; exit 1; }
+            printf '\nCRYPTO_SUB_SIGNER_PRIVATE_KEY=%s\n' "$CRYPTO_SUB_SIGNER_PRIVATE_KEY" >> .env.tmp
+          fi
+          if [[ -n "$CRYPTO_SUB_KEEPER_PRIVATE_KEY" ]]; then
+            [[ "$CRYPTO_SUB_KEEPER_PRIVATE_KEY" =~ ^0x[0-9a-fA-F]{64}$ ]] || { echo 'Invalid CRYPTO_SUB_KEEPER_PRIVATE_KEY format' >&2; exit 1; }
+            printf '\nCRYPTO_SUB_KEEPER_PRIVATE_KEY=%s\n' "$CRYPTO_SUB_KEEPER_PRIVATE_KEY" >> .env.tmp
+          fi
+          if [[ -n "$CRYPTO_SUB_SESSION_SECRET" ]]; then
+            [[ "$CRYPTO_SUB_SESSION_SECRET" =~ ^[0-9a-fA-F]{64}$ ]] || { echo 'Invalid CRYPTO_SUB_SESSION_SECRET format' >&2; exit 1; }
+            printf '\nCRYPTO_SUB_SESSION_SECRET=%s\n' "$CRYPTO_SUB_SESSION_SECRET" >> .env.tmp
+          fi
+          if [[ -n "$BASE_RPC_URLS" ]]; then
+            [[ "$BASE_RPC_URLS" =~ ^https://[^[:space:]]+$ ]] || { echo 'Invalid BASE_RPC_URLS format' >&2; exit 1; }
+            printf '\nBASE_RPC_URLS=%s\n' "$BASE_RPC_URLS" >> .env.tmp
+          fi
           scp_upload "$SERVER_HOST" "$SERVER_PORT" "$SERVER_USER" "$SSH_KEY_FILE" \
             ".env.tmp" ".env.tmp"
           rm -f .env.tmp
