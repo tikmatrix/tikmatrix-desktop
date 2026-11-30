@@ -244,6 +244,8 @@ jobs:
           CRYPTO_SUB_KEEPER_PRIVATE_KEY: ${{ secrets.CRYPTO_SUB_KEEPER_PRIVATE_KEY }}
           CRYPTO_SUB_SESSION_SECRET: ${{ secrets.CRYPTO_SUB_SESSION_SECRET }}
           BASE_RPC_URLS: ${{ secrets.BASE_RPC_URLS }}
+          ARBITRUM_RPC_URLS: ${{ secrets.ARBITRUM_RPC_URLS }}
+          BSC_RPC_URLS: ${{ secrets.BSC_RPC_URLS }}
         run: |
           SERVER_ID="${{ matrix.server.id }}"
           SERVER_HOST="${{ matrix.server.host }}"
@@ -318,6 +320,14 @@ jobs:
           if [[ -n "$BASE_RPC_URLS" ]]; then
             [[ "$BASE_RPC_URLS" =~ ^https://[^[:space:]]+$ ]] || { echo 'Invalid BASE_RPC_URLS format' >&2; exit 1; }
             printf '\nBASE_RPC_URLS=%s\n' "$BASE_RPC_URLS" >> .env.tmp
+          fi
+          if [[ -n "$ARBITRUM_RPC_URLS" ]]; then
+            [[ "$ARBITRUM_RPC_URLS" =~ ^https://[^[:space:]]+$ ]] || { echo 'Invalid ARBITRUM_RPC_URLS format' >&2; exit 1; }
+            printf '\nARBITRUM_RPC_URLS=%s\n' "$ARBITRUM_RPC_URLS" >> .env.tmp
+          fi
+          if [[ -n "$BSC_RPC_URLS" ]]; then
+            [[ "$BSC_RPC_URLS" =~ ^https://[^[:space:]]+$ ]] || { echo 'Invalid BSC_RPC_URLS format' >&2; exit 1; }
+            printf '\nBSC_RPC_URLS=%s\n' "$BSC_RPC_URLS" >> .env.tmp
           fi
           scp_upload "$SERVER_HOST" "$SERVER_PORT" "$SERVER_USER" "$SSH_KEY_FILE" \
             ".env.tmp" ".env.tmp"
