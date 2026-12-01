@@ -139,7 +139,6 @@ on:
           - deploy-site.sh
           - fix-deploy-permissions.sh
           - health-check.sh
-          - install_alloy.service.sh
           - nginx-config.sh
           - push-files.sh
           - server-provision.sh
