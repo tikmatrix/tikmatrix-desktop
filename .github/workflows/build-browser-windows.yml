@@ -27,6 +27,11 @@ on:
         required: false
         default: ""
         type: string
+      gray_percentage:
+        description: "Gray release percentage (0-100)"
+        required: false
+        default: "0"
+        type: string
 
 permissions:
   contents: read
@@ -115,16 +120,29 @@ jobs:
           New-Item -ItemType Directory -Force -Path $UploadDir | Out-Null
           if (Test-Path "$BundleDir\msi") {
             Get-ChildItem -Path "$BundleDir\msi" -Filter "*.msi" -File | Copy-Item -Destination $UploadDir
+            Get-ChildItem -Path "$BundleDir\msi" -Filter "*.msi.sig" -File | Copy-Item -Destination $UploadDir
           }
           if (Test-Path "$BundleDir\nsis") {
             Get-ChildItem -Path "$BundleDir\nsis" -Filter "*.exe" -File | Copy-Item -Destination $UploadDir
+            Get-ChildItem -Path "$BundleDir\nsis" -Filter "*.exe.sig" -File | Copy-Item -Destination $UploadDir
           }
-          $Files = Get-ChildItem -Path $UploadDir -File
-          if ($Files.Count -eq 0) {
+          $Installers = Get-ChildItem -Path $UploadDir -File | Where-Object { $_.Extension -in @('.msi', '.exe') }
+          if ($Installers.Count -eq 0) {
             Write-Error "No Windows installers found in $BundleDir"
             exit 1
           }
-          $Files | ForEach-Object {
+          $HasSignedUpdater = $false
+          foreach ($Inst in $Installers) {
+            if (Test-Path "$($Inst.FullName).sig") {
+              $HasSignedUpdater = $true
+              break
+            }
+          }
+          if (-not $HasSignedUpdater) {
+            Write-Error "No signed Windows updater .sig artifact found in $BundleDir"
+            exit 1
+          }
+          $Installers | ForEach-Object {
             $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
           } | Out-File -FilePath "$UploadDir\SHA256SUMS-windows.txt" -Encoding ascii
@@ -148,6 +166,30 @@ jobs:
           r2-bucket: matrix
           source-dir: ./tikmatrix-browser/dist-upload/windows
           destination-dir: ${{ env.R2_RELEASE_DIR }}
+
+      - name: Update MaskMatrix version manifest (Windows)
+        if: ${{ inputs.mode == 'release' && inputs.publish_r2 }}
+        working-directory: tikmatrix-browser
+        shell: pwsh
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+          GRAY_PERCENTAGE: ${{ inputs.gray_percentage || '0' }}
+        run: |
+          node ./scripts/update-version.mjs `
+            --platform=windows `
+            --app=maskmatrix `
+            --app-name=MaskMatrix `
+            "--notes=$env:RELEASE_NOTES" `
+            "--gray-percentage=$env:GRAY_PERCENTAGE"
+
+      - name: Update MaskMatrix download URL (Windows)
+        if: ${{ inputs.mode == 'release' && inputs.publish_r2 }}
+        working-directory: tikmatrix-browser
+        shell: pwsh
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: node ./scripts/update-download-url.mjs --platform=windows --app=maskmatrix --app-name=MaskMatrix
 
       - name: Cleanup private checkout
         if: always()

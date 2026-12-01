@@ -27,6 +27,11 @@ on:
         required: false
         default: ""
         type: string
+      gray_percentage:
+        description: "Gray release percentage (0-100)"
+        required: false
+        default: "0"
+        type: string
 
 permissions:
   contents: read
@@ -119,13 +124,23 @@ jobs:
         run: |
           UPLOAD_DIR="./dist-upload/macos"
           DMG_DIR="./apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg"
+          MACOS_DIR="./apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          APP_VERSION=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
           mkdir -p "$UPLOAD_DIR"
           find "$DMG_DIR" -maxdepth 1 -type f -name "*.dmg" -exec cp {} "$UPLOAD_DIR"/ \;
           if ! find "$UPLOAD_DIR" -maxdepth 1 -type f -name "*.dmg" -print -quit | grep -q .; then
             echo "No macOS .dmg installer found in $DMG_DIR"
             exit 1
           fi
-          (cd "$UPLOAD_DIR" && shasum -a 256 *.dmg > SHA256SUMS-macos.txt)
+          UPDATER_TAR="$MACOS_DIR/MaskMatrix.app.tar.gz"
+          UPDATER_SIG="$MACOS_DIR/MaskMatrix.app.tar.gz.sig"
+          if [ ! -f "$UPDATER_TAR" ] || [ ! -f "$UPDATER_SIG" ]; then
+            echo "Missing signed macOS updater artifacts in $MACOS_DIR"
+            exit 1
+          fi
+          cp "$UPDATER_TAR" "$UPLOAD_DIR/MaskMatrix_${APP_VERSION}_universal.app.tar.gz"
+          cp "$UPDATER_SIG" "$UPLOAD_DIR/MaskMatrix_${APP_VERSION}_universal.app.tar.gz.sig"
+          (cd "$UPLOAD_DIR" && shasum -a 256 *.dmg *.app.tar.gz > SHA256SUMS-macos.txt)
           ls -lh "$UPLOAD_DIR"
 
       - name: Compute R2 release dir
@@ -144,6 +159,30 @@ jobs:
           r2-bucket: matrix
           source-dir: ./tikmatrix-browser/dist-upload/macos
           destination-dir: ${{ env.R2_RELEASE_DIR }}
+
+      - name: Update MaskMatrix version manifest (macOS)
+        if: ${{ inputs.mode == 'release' && inputs.publish_r2 }}
+        working-directory: tikmatrix-browser
+        shell: bash
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+          GRAY_PERCENTAGE: ${{ inputs.gray_percentage || '0' }}
+        run: |
+          node ./scripts/update-version.mjs \
+            --platform=mac \
+            --app=maskmatrix \
+            --app-name=MaskMatrix \
+            "--notes=$RELEASE_NOTES" \
+            "--gray-percentage=$GRAY_PERCENTAGE"
+
+      - name: Update MaskMatrix download URL (macOS)
+        if: ${{ inputs.mode == 'release' && inputs.publish_r2 }}
+        working-directory: tikmatrix-browser
+        shell: bash
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: node ./scripts/update-download-url.mjs --platform=mac --app=maskmatrix --app-name=MaskMatrix
 
       - name: Cleanup private checkout
         if: always()

@@ -40,6 +40,11 @@ on:
         required: false
         default: ""
         type: string
+      gray_percentage:
+        description: "Gray release percentage (0-100), default 0. If the previous release is still below 100%, the new one continues from that percentage when it is higher."
+        required: false
+        default: "0"
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -113,6 +118,7 @@ jobs:
       mode: ${{ inputs.mode }}
       publish_r2: ${{ inputs.publish_r2 }}
       notes: ${{ inputs.notes }}
+      gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
 
   build-browser-windows:
@@ -125,6 +131,7 @@ jobs:
       mode: ${{ inputs.mode }}
       publish_r2: ${{ inputs.publish_r2 }}
       notes: ${{ inputs.notes }}
+      gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
 
   notify:
