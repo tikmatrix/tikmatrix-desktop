@@ -9,6 +9,7 @@
 //   KIND=client  VERSION=3.2.2  APP=All|TikMatrix|TikMatrix Pro|IgMatrix
 //                PLATFORMS=all|windows|macos|linux  GRAY_PERCENTAGE=0-100  NOTES=...
 //   KIND=script  VERSION=3.0.0.<label>  PLATFORMS=...  NOTES=...
+//   KIND=apk     VERSION=0.1.6  NOTES=...
 //
 //   BOT_TOKEN  bot that is an admin of the group
 //   CHAT_ID    defaults to @tikmatrix_chat
@@ -89,10 +90,25 @@ function scriptMessage() {
   ].join('\n')
 }
 
+function apkMessage() {
+  const version = env('VERSION').replace(/^v/, '')
+  const date = new Date().toISOString().slice(0, 10)
+  const heading = /^\d+\.\d+\.\d+/.test(version)
+    ? `📱 <b>Android helper app v${esc(version)} is out</b>`
+    : `📱 <b>Android helper app update</b> · ${date}`
+
+  return [
+    heading,
+    ...changes(env('NOTES')),
+    '',
+    'Nothing to install manually: the desktop app updates the phone helper app automatically on its next check.',
+  ].join('\n')
+}
+
 async function main() {
   const kind = env('KIND')
-  const text = kind === 'client' ? clientMessage() : kind === 'script' ? scriptMessage() : null
-  if (!text) throw new Error(`KIND must be client or script, got "${kind}"`)
+  const text = kind === 'client' ? clientMessage() : kind === 'script' ? scriptMessage() : kind === 'apk' ? apkMessage() : null
+  if (!text) throw new Error(`KIND must be client, script or apk, got "${kind}"`)
 
   if (env('DRY_RUN')) { console.log(text); return }
 
