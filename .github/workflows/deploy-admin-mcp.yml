@@ -1,0 +1,101 @@
+name: Deploy Admin MCP to Cloudflare Workers
+run-name: Deploy admin-mcp → ${{ inputs.environment }} by ${{ github.actor }} 🚀
+
+# Admin Console Remote MCP = tikmatrix-pro/admin-mcp/ (https://mcp.niostack.com)
+# 仅手动触发，避免误推送直接上生产。
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "部署环境（对应 admin-mcp/wrangler.jsonc 的 env）"
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+          - dev
+      branch:
+        description: "Branch to deploy from in tikmatrix-pro"
+        required: false
+        default: main
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy → ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tikmatrix-pro/admin-mcp
+
+    steps:
+      - name: Checkout tikmatrix-pro repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: ${{ inputs.branch }}
+          path: tikmatrix-pro
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      # wrangler deploy 会把 vars 连同值打印到日志里，而本仓库是公开的，
+      # 日志谁都能看。wrangler.jsonc 里出现形似密钥的值就直接失败，不部署
+      # （tikmatrix/tikmatrix-pro#389）。
+      - name: Refuse secrets in wrangler.jsonc
+        run: node scripts/check-wrangler-secrets.mjs
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Cache npm downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-admin-mcp-${{ runner.os }}-${{ hashFiles('tikmatrix-pro/admin-mcp/package.json') }}
+          restore-keys: |
+            npm-admin-mcp-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Deploy with Wrangler
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --env "${{ inputs.environment }}"
+
+  notify:
+    needs: [deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Telegram notification
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          RESULTS='${{ toJson(needs) }}'
+          if echo "$RESULTS" | grep -q '"failure"'; then ICON="❌"; \
+          elif echo "$RESULTS" | grep -q '"cancelled"'; then ICON="⚠️"; \
+          else ICON="✅"; fi
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          MSG=$(printf '%s\n%s\n%s' \
+            "${ICON} ${{ github.workflow }}" \
+            "Environment: ${{ inputs.environment }} | Branch: ${{ inputs.branch }}" \
+            "Run: ${RUN_URL}")
+          curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            --data-urlencode 'link_preview_options={"is_disabled":true}' \
+            --data-urlencode "text=${MSG}"
