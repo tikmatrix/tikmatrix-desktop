@@ -236,6 +236,8 @@ jobs:
           fi
 
       - name: Build project
+        env:
+          DISCORD_INVITE_URL: ${{ vars.DISCORD_INVITE_URL }}
         run: |
           cd ${{ env.CHECKOUT_PATH }}
 
