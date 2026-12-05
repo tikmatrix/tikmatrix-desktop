@@ -84,6 +84,7 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
+          MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
         run: |
           [[ "$AGENT_ACTION" == deploy || "$AGENT_ACTION" == drain ]] || exit 1
           [[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-fA-F]{40}$ ]] || exit 1
@@ -95,6 +96,7 @@ jobs:
             [[ -z "$DEEPSEEK_API_KEY" || "$DEEPSEEK_API_KEY" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid DEEPSEEK_API_KEY secret format' >&2; exit 1; }
             [[ -z "$GEMINI_API_KEY" || "$GEMINI_API_KEY" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid GEMINI_API_KEY secret format' >&2; exit 1; }
             [[ -z "$TURSO_API_TOKEN" || "$TURSO_API_TOKEN" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid TURSO_API_TOKEN secret format' >&2; exit 1; }
+            [[ -z "$MCP_READONLY_BEARER_TOKEN" || "$MCP_READONLY_BEARER_TOKEN" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid MCP_READONLY_BEARER_TOKEN secret format' >&2; exit 1; }
             # stdin, not command arguments or logs, carries the restricted key.
             # Whether the sender may reach customers is not deploy config: it
             # is the API's support_sender_dispatch switch, changed from the
@@ -105,11 +107,15 @@ jobs:
               printf 'SUPPORT_ISSUE_GITHUB_TOKEN=%s\n' "$ISSUE_TOKEN"
             } | ssh "${SSH_OPTS[@]}" \
                 "$SSH_TARGET" "sudo sh -c 'umask 077; rm -f -- /etc/.tikmatrix-support-agent.env.patch; cat > /etc/tikmatrix-support-sender.env'"
-            if [[ -n "$DEEPSEEK_API_KEY" || -n "$GEMINI_API_KEY" || -n "$TURSO_API_TOKEN" ]]; then
+            if [[ -n "$DEEPSEEK_API_KEY" || -n "$GEMINI_API_KEY" || -n "$TURSO_API_TOKEN" || -n "$MCP_READONLY_BEARER_TOKEN" ]]; then
               {
                 if [[ -n "$DEEPSEEK_API_KEY" ]]; then printf 'DEEPSEEK_API_KEY=%s\n' "$DEEPSEEK_API_KEY"; fi
                 if [[ -n "$GEMINI_API_KEY" ]]; then printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY"; fi
                 if [[ -n "$TURSO_API_TOKEN" ]]; then printf 'TURSO_API_TOKEN=%s\n' "$TURSO_API_TOKEN"; fi
+                if [[ -n "$MCP_READONLY_BEARER_TOKEN" ]]; then
+                  printf 'ADMIN_MCP_URL=https://mcp.niostack.com/mcp\n'
+                  printf 'MCP_READONLY_BEARER_TOKEN=%s\n' "$MCP_READONLY_BEARER_TOKEN"
+                fi
               } | ssh "${SSH_OPTS[@]}" \
                   "$SSH_TARGET" "sudo sh -c 'umask 077; cat > /etc/.tikmatrix-support-agent.env.patch'"
             fi
