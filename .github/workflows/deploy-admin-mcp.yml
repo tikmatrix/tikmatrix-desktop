@@ -82,7 +82,7 @@ jobs:
           health_code=$(curl -sS -o /tmp/mcp-healthz.json -w '%{http_code}' https://mcp.niostack.com/healthz)
           echo "/healthz -> HTTP ${health_code}: $(cat /tmp/mcp-healthz.json)"
           test "$health_code" = "200"
-          grep -q '"tools":51' /tmp/mcp-healthz.json
+          grep -q '"tools":53' /tmp/mcp-healthz.json
 
           mcp_code=$(curl -sS -o /tmp/mcp-unauth.json -w '%{http_code}' -X POST https://mcp.niostack.com/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
           echo "unauth POST /mcp -> HTTP ${mcp_code}"
