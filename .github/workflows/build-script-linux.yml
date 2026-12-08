@@ -22,6 +22,31 @@ on:
         required: false
         default: true
         type: boolean
+      modules:
+        description: "Comma-separated modules to build (common,tk,ig,th,yt)"
+        required: false
+        default: "all"
+        type: string
+      min_host_version:
+        description: "Minimum compatible host app version"
+        required: false
+        default: "3.4.0"
+        type: string
+      min_safe_version:
+        description: "Minimum safe modular package version"
+        required: false
+        default: ""
+        type: string
+      force_terminate:
+        description: "Force-terminate running outdated script tasks"
+        required: false
+        default: false
+        type: boolean
+      publish_legacy_monolith:
+        description: "Build/upload legacy monolith and update libs_v2"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -43,6 +68,11 @@ jobs:
           ref: ${{ inputs.branch }}
           path: tikmatrix-pro
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+
       - name: Cache Rust dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -62,15 +92,56 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config
+          sudo apt-get install -y libssl-dev pkg-config zstd
 
-      - name: Build script
+      - name: Resolve build modules
+        id: resolve-modules
+        env:
+          RAW_MODULES: ${{ inputs.modules }}
+        run: |
+          set -euo pipefail
+          REQ=$(echo "${RAW_MODULES:-all}" | tr -d '[:space:]')
+          if [[ -z "$REQ" || "$REQ" == "all" ]]; then
+            MODULES="common,tk,ig,th,yt"
+          else
+            MODULES="$REQ"
+          fi
+          echo "modules=$MODULES" >> $GITHUB_OUTPUT
+          VERSION_DIR="${{ inputs.version }}"
+          VERSION_DIR="${VERSION_DIR#v}"
+          echo "VERSION_DIR=${VERSION_DIR}" >> $GITHUB_ENV
+          echo "Building modules: $MODULES (VERSION_DIR=$VERSION_DIR)"
+
+      - name: Build modular scripts
         working-directory: tikmatrix-pro
-        run: cargo build -p script --release --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: "-A warnings"
+          MODULES: ${{ steps.resolve-modules.outputs.modules }}
+          SCRIPT_PACKAGE_VERSION: ${{ env.VERSION_DIR }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra MOD_LIST <<< "$MODULES"
+          for mod in "${MOD_LIST[@]}"; do
+            case "$mod" in
+              common) cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features common-scripts --bin script-common ;;
+              tk) cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features tk --bin script-tk ;;
+              ig) cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features ig --bin script-ig ;;
+              th) cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features th --bin script-th ;;
+              yt) cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features yt --bin script-yt ;;
+              "") ;;
+              *) echo "Unknown module: $mod" >&2; exit 1 ;;
+            esac
+          done
+
+      - name: Build legacy monolith script
+        if: ${{ inputs.publish_legacy_monolith }}
+        working-directory: tikmatrix-pro
+        run: cargo build -p script --release --target ${{ matrix.target }} --bin script
         env:
           RUSTFLAGS: "-A warnings"
 
-      - name: Prepare bin directory
+      - name: Prepare legacy bin directory
+        if: ${{ inputs.publish_legacy_monolith }}
         run: |
           mkdir -p ./tikmatrix-pro/target/${{ matrix.target }}/release/bin
           rm -f ./tikmatrix-pro/target/${{ matrix.target }}/release/bin/* || true
@@ -78,12 +149,9 @@ jobs:
             cp ./tikmatrix-pro/target/${{ matrix.target }}/release/script \
                ./tikmatrix-pro/target/${{ matrix.target }}/release/bin/
           fi
-          # Compute version directory (strip leading 'v' for clean R2 paths)
-          VERSION_DIR="${{ inputs.version }}"
-          VERSION_DIR="${VERSION_DIR#v}"
-          echo "VERSION_DIR=${VERSION_DIR}" >> $GITHUB_ENV
 
-      - name: Upload to R2
+      - name: Upload legacy monolith to R2
+        if: ${{ inputs.publish_legacy_monolith }}
         uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
         with:
           r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
@@ -93,8 +161,108 @@ jobs:
           source-dir: ./tikmatrix-pro/target/${{ matrix.target }}/release/bin
           destination-dir: script/${{ matrix.target }}/${{ env.VERSION_DIR }}
 
-      - name: Update Library Version
+      - name: Stage compressed modular packages
+        env:
+          MODULES: ${{ steps.resolve-modules.outputs.modules }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rm -rf ./pkg-upload
+          mkdir -p ./pkg-upload
+          IFS=',' read -ra MOD_LIST <<< "$MODULES"
+          for mod in "${MOD_LIST[@]}"; do
+            [[ -z "$mod" ]] && continue
+            case "$mod" in
+              common) R2_SLUG="android-common"; BIN_NAME="script-common" ;;
+              tk) R2_SLUG="android-tk"; BIN_NAME="script-tk" ;;
+              ig) R2_SLUG="android-ig"; BIN_NAME="script-ig" ;;
+              th) R2_SLUG="android-th"; BIN_NAME="script-th" ;;
+              yt) R2_SLUG="android-yt"; BIN_NAME="script-yt" ;;
+              *) echo "Unknown module: $mod" >&2; exit 1 ;;
+            esac
+            SRC_BIN="./tikmatrix-pro/target/${TARGET}/release/${BIN_NAME}"
+            DEST_DIR="./pkg-upload/${R2_SLUG}/linux/${VERSION_DIR}"
+            mkdir -p "$DEST_DIR"
+            zstd -19 -f "$SRC_BIN" -o "${DEST_DIR}/${BIN_NAME}.zst"
+          done
+
+      - name: Upload modular packages to R2
+        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          r2-bucket: matrix-script-private
+          source-dir: ./pkg-upload
+          destination-dir: script/pkg
+
+      - name: Publish Modular Script Packages
         if: ${{ inputs.publish_manifest }}
+        env:
+          MODULES: ${{ steps.resolve-modules.outputs.modules }}
+          SCRIPT_PACKAGE_SIGNING_KEY: ${{ secrets.SCRIPT_PACKAGE_SIGNING_KEY }}
+          API_KEY: ${{ secrets.API_KEY }}
+          MIN_HOST_VERSION: ${{ inputs.min_host_version }}
+          MIN_SAFE_VERSION: ${{ inputs.min_safe_version }}
+          FORCE_TERMINATE: ${{ inputs.force_terminate }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SCRIPT_PACKAGE_SIGNING_KEY:-}" ]]; then
+            echo "Error: SCRIPT_PACKAGE_SIGNING_KEY secret is not configured" >&2
+            exit 1
+          fi
+          IFS=',' read -ra MOD_LIST <<< "$MODULES"
+          for mod in "${MOD_LIST[@]}"; do
+            [[ -z "$mod" ]] && continue
+            case "$mod" in
+              common) PKG_KEY="android:common"; R2_SLUG="android-common"; BIN_NAME="script-common" ;;
+              tk) PKG_KEY="android:tk"; R2_SLUG="android-tk"; BIN_NAME="script-tk" ;;
+              ig) PKG_KEY="android:ig"; R2_SLUG="android-ig"; BIN_NAME="script-ig" ;;
+              th) PKG_KEY="android:th"; R2_SLUG="android-th"; BIN_NAME="script-th" ;;
+              yt) PKG_KEY="android:yt"; R2_SLUG="android-yt"; BIN_NAME="script-yt" ;;
+              *) echo "Unknown module: $mod" >&2; exit 1 ;;
+            esac
+            ZST_FILE="./pkg-upload/${R2_SLUG}/linux/${VERSION_DIR}/${BIN_NAME}.zst"
+            DOWNLOAD_URL="https://api.tikmatrix.com/front-api/release/script/pkg/${R2_SLUG}/linux/${VERSION_DIR}/${BIN_NAME}.zst"
+            SIGNED_JSON=$(node ./tikmatrix-pro/scripts/pkg-sign.mjs sign \
+              --file "$ZST_FILE" \
+              --package-key "$PKG_KEY" \
+              --host-platform "linux" \
+              --kind "binary" \
+              --version "$VERSION_DIR" \
+              --min-host-version "${MIN_HOST_VERSION:-3.4.0}" \
+              --json)
+            PAYLOAD=$(SIGNED_JSON="$SIGNED_JSON" DOWNLOAD_URL="$DOWNLOAD_URL" node -e '
+              const s = JSON.parse(process.env.SIGNED_JSON);
+              const body = {
+                package_key: s.package_key,
+                host_platform: s.host_platform,
+                kind: s.kind,
+                version: s.version,
+                download_url: process.env.DOWNLOAD_URL,
+                sha256: s.sha256,
+                sig_ed25519: s.sig_ed25519,
+                sig_kid: s.sig_kid,
+                size_bytes: s.size_bytes,
+                min_host_version: s.min_host_version,
+                force_terminate: process.env.FORCE_TERMINATE === "true",
+                notes: ""
+              };
+              const msv = (process.env.MIN_SAFE_VERSION || "").trim();
+              if (msv) body.min_safe_version = msv;
+              console.log(JSON.stringify(body));
+            ')
+            echo "Publishing ${PKG_KEY} (linux) @ ${VERSION_DIR}..."
+            curl -fsS -X POST \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Bearer ${API_KEY}" \
+              -d "$PAYLOAD" \
+              "https://api.tikmatrix.com/ci/publish_script_package"
+            echo ""
+          done
+
+      - name: Update Library Version
+        if: ${{ inputs.publish_manifest && inputs.publish_legacy_monolith }}
         run: |
           VERSION="${{ inputs.version }}"
           VERSION_DIR="${VERSION#v}"

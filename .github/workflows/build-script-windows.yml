@@ -22,6 +22,31 @@ on:
         required: false
         default: true
         type: boolean
+      modules:
+        description: "Comma-separated modules to build (common,tk,ig,th,yt)"
+        required: false
+        default: "all"
+        type: string
+      min_host_version:
+        description: "Minimum compatible host app version"
+        required: false
+        default: "3.4.0"
+        type: string
+      min_safe_version:
+        description: "Minimum safe modular package version"
+        required: false
+        default: ""
+        type: string
+      force_terminate:
+        description: "Force-terminate running outdated script tasks"
+        required: false
+        default: false
+        type: boolean
+      publish_legacy_monolith:
+        description: "Build/upload legacy monolith and update libs_v2"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -43,6 +68,11 @@ jobs:
           ref: ${{ inputs.branch }}
           path: tikmatrix-pro
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+
       - name: Cache Rust dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -60,34 +90,76 @@ jobs:
       - name: Install target platform
         run: rustup target add ${{ matrix.target }}
 
-      - name: Build script
-        working-directory: tikmatrix-pro
-        env:
-          RUSTFLAGS: "-C target-feature=+crt-static"
-        run: cargo build -p script --release --target ${{ matrix.target }}
-
-      - name: Prepare bin directory
+      - name: Install zstd
+        shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path ./tikmatrix-pro/target/${{ matrix.target }}/release/bin
-
-          # Ensure bin folder is clean to avoid uploading stale binaries
-          if (Test-Path "./tikmatrix-pro/target/${{ matrix.target }}/release/bin/*") {
-            Remove-Item -Force -Recurse ./tikmatrix-pro/target/${{ matrix.target }}/release/bin/*
+          if (-not (Get-Command zstd -ErrorAction SilentlyContinue)) {
+            choco install zstandard -y
           }
 
-          if (Test-Path "./tikmatrix-pro/target/${{ matrix.target }}/release/script.exe") {
-            Copy-Item ./tikmatrix-pro/target/${{ matrix.target }}/release/script.exe ./tikmatrix-pro/target/${{ matrix.target }}/release/bin/
+      - name: Resolve build modules
+        id: resolve-modules
+        shell: pwsh
+        env:
+          RAW_MODULES: ${{ inputs.modules }}
+        run: |
+          $req = ($env:RAW_MODULES -replace '\s+', '')
+          if ([string]::IsNullOrEmpty($req) -or $req -eq 'all') {
+            $modules = 'common,tk,ig,th,yt'
+          } else {
+            $modules = $req
           }
-
-          # Compute version directory (strip leading 'v' for clean R2 paths)
+          "modules=$modules" >> $env:GITHUB_OUTPUT
           $VERSION_DIR = "${{ inputs.version }}"
           if ($VERSION_DIR.StartsWith('v')) {
             $VERSION_DIR = $VERSION_DIR.Substring(1)
           }
-          echo "VERSION_DIR=$VERSION_DIR" >> $env:GITHUB_ENV
-        shell: pwsh
+          "VERSION_DIR=$VERSION_DIR" >> $env:GITHUB_ENV
+          Write-Host "Building modules: $modules (VERSION_DIR=$VERSION_DIR)"
 
-      - name: Upload to R2
+      - name: Build modular scripts
+        working-directory: tikmatrix-pro
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+          MODULES: ${{ steps.resolve-modules.outputs.modules }}
+          SCRIPT_PACKAGE_VERSION: ${{ env.VERSION_DIR }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($mod in ($env:MODULES -split ',')) {
+            if ([string]::IsNullOrWhiteSpace($mod)) { continue }
+            switch ($mod) {
+              'common' { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features common-scripts --bin script-common }
+              'tk'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features tk --bin script-tk }
+              'ig'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features ig --bin script-ig }
+              'th'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features th --bin script-th }
+              'yt'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features yt --bin script-yt }
+              default  { Write-Error "Unknown module: $mod"; exit 1 }
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build legacy monolith script
+        if: ${{ inputs.publish_legacy_monolith }}
+        working-directory: tikmatrix-pro
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build -p script --release --target ${{ matrix.target }} --bin script
+
+      - name: Prepare legacy bin directory
+        if: ${{ inputs.publish_legacy_monolith }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ./tikmatrix-pro/target/${{ matrix.target }}/release/bin
+          if (Test-Path "./tikmatrix-pro/target/${{ matrix.target }}/release/bin/*") {
+            Remove-Item -Force -Recurse ./tikmatrix-pro/target/${{ matrix.target }}/release/bin/*
+          }
+          if (Test-Path "./tikmatrix-pro/target/${{ matrix.target }}/release/script.exe") {
+            Copy-Item ./tikmatrix-pro/target/${{ matrix.target }}/release/script.exe ./tikmatrix-pro/target/${{ matrix.target }}/release/bin/
+          }
+
+      - name: Upload legacy monolith to R2
+        if: ${{ inputs.publish_legacy_monolith }}
         uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
         with:
           r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
@@ -97,8 +169,118 @@ jobs:
           source-dir: .\tikmatrix-pro\target\${{ matrix.target }}\release\bin
           destination-dir: script/${{ matrix.target }}/${{ env.VERSION_DIR }}
 
-      - name: Update Library Version
+      - name: Stage compressed modular packages
+        shell: pwsh
+        env:
+          MODULES: ${{ steps.resolve-modules.outputs.modules }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          if (Test-Path "./pkg-upload") {
+            Remove-Item -Force -Recurse "./pkg-upload"
+          }
+          New-Item -ItemType Directory -Force -Path "./pkg-upload" | Out-Null
+          $VERSION_DIR = $env:VERSION_DIR
+          foreach ($mod in ($env:MODULES -split ',')) {
+            if ([string]::IsNullOrWhiteSpace($mod)) { continue }
+            switch ($mod) {
+              'common' { $r2Slug = 'android-common'; $binName = 'script-common.exe' }
+              'tk'     { $r2Slug = 'android-tk'; $binName = 'script-tk.exe' }
+              'ig'     { $r2Slug = 'android-ig'; $binName = 'script-ig.exe' }
+              'th'     { $r2Slug = 'android-th'; $binName = 'script-th.exe' }
+              'yt'     { $r2Slug = 'android-yt'; $binName = 'script-yt.exe' }
+              default  { Write-Error "Unknown module: $mod"; exit 1 }
+            }
+            $srcBin = "./tikmatrix-pro/target/${{ matrix.target }}/release/$binName"
+            if (-not (Test-Path $srcBin)) {
+              Write-Error "Missing built binary: $srcBin"
+              exit 1
+            }
+            $destDir = "./pkg-upload/$r2Slug/windows/$VERSION_DIR"
+            New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+            & zstd -19 -f $srcBin -o "$destDir/$binName.zst"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload modular packages to R2
+        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          r2-bucket: matrix-script-private
+          source-dir: .\pkg-upload
+          destination-dir: script/pkg
+
+      - name: Publish Modular Script Packages
         if: ${{ inputs.publish_manifest }}
+        shell: pwsh
+        env:
+          MODULES: ${{ steps.resolve-modules.outputs.modules }}
+          SCRIPT_PACKAGE_SIGNING_KEY: ${{ secrets.SCRIPT_PACKAGE_SIGNING_KEY }}
+          API_KEY: ${{ secrets.API_KEY }}
+          MIN_HOST_VERSION: ${{ inputs.min_host_version }}
+          MIN_SAFE_VERSION: ${{ inputs.min_safe_version }}
+          FORCE_TERMINATE: ${{ inputs.force_terminate }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:SCRIPT_PACKAGE_SIGNING_KEY)) {
+            Write-Error "Error: SCRIPT_PACKAGE_SIGNING_KEY secret is not configured"
+            exit 1
+          }
+          $VERSION_DIR = $env:VERSION_DIR
+          $minHost = if ([string]::IsNullOrWhiteSpace($env:MIN_HOST_VERSION)) { '3.4.0' } else { $env:MIN_HOST_VERSION.Trim() }
+          $msv = if ($env:MIN_SAFE_VERSION) { $env:MIN_SAFE_VERSION.Trim() } else { '' }
+          $headers = @{
+            "Content-Type" = "application/json"
+            "Authorization" = "Bearer $($env:API_KEY)"
+          }
+          foreach ($mod in ($env:MODULES -split ',')) {
+            if ([string]::IsNullOrWhiteSpace($mod)) { continue }
+            switch ($mod) {
+              'common' { $pkgKey = 'android:common'; $r2Slug = 'android-common'; $binName = 'script-common.exe' }
+              'tk'     { $pkgKey = 'android:tk'; $r2Slug = 'android-tk'; $binName = 'script-tk.exe' }
+              'ig'     { $pkgKey = 'android:ig'; $r2Slug = 'android-ig'; $binName = 'script-ig.exe' }
+              'th'     { $pkgKey = 'android:th'; $r2Slug = 'android-th'; $binName = 'script-th.exe' }
+              'yt'     { $pkgKey = 'android:yt'; $r2Slug = 'android-yt'; $binName = 'script-yt.exe' }
+              default  { Write-Error "Unknown module: $mod"; exit 1 }
+            }
+            $zstFile = "./pkg-upload/$r2Slug/windows/$VERSION_DIR/$binName.zst"
+            $downloadUrl = "https://api.tikmatrix.com/front-api/release/script/pkg/$r2Slug/windows/$VERSION_DIR/$binName.zst"
+            $signedJson = node ./tikmatrix-pro/scripts/pkg-sign.mjs sign `
+              --file $zstFile `
+              --package-key $pkgKey `
+              --host-platform windows `
+              --kind binary `
+              --version $VERSION_DIR `
+              --min-host-version $minHost `
+              --json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $s = ($signedJson | Out-String) | ConvertFrom-Json
+            $body = [ordered]@{
+              package_key      = $s.package_key
+              host_platform    = $s.host_platform
+              kind             = $s.kind
+              version          = $s.version
+              download_url     = $downloadUrl
+              sha256           = $s.sha256
+              sig_ed25519      = $s.sig_ed25519
+              sig_kid          = $s.sig_kid
+              size_bytes       = [int64]$s.size_bytes
+              min_host_version = $s.min_host_version
+              force_terminate  = ($env:FORCE_TERMINATE -eq 'true')
+              notes            = ""
+            }
+            if (-not [string]::IsNullOrEmpty($msv)) {
+              $body['min_safe_version'] = $msv
+            }
+            $payloadStr = $body | ConvertTo-Json -Compress
+            Write-Host "Publishing $pkgKey (windows) @ $VERSION_DIR..."
+            Invoke-RestMethod -Uri "https://api.tikmatrix.com/ci/publish_script_package" -Method Post -Headers $headers -Body $payloadStr | Out-Null
+          }
+
+      - name: Update Library Version
+        if: ${{ inputs.publish_manifest && inputs.publish_legacy_monolith }}
         run: |
           $VERSION = "${{ inputs.version }}"
           $VERSION_DIR = $env:VERSION_DIR

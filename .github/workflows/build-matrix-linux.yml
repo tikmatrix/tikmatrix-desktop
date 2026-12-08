@@ -106,6 +106,7 @@ jobs:
           RUSTFLAGS: "-A warnings"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
 
       - name: Prepare official package upload
         run: |
@@ -213,6 +214,7 @@ jobs:
           RUSTFLAGS: "-A warnings"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
 
       - name: Prepare TikMatrix package upload
         run: |
@@ -320,6 +322,7 @@ jobs:
           RUSTFLAGS: "-A warnings"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
 
       - name: Prepare IgMatrix package upload
         run: |

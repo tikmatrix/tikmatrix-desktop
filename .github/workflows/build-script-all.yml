@@ -38,6 +38,31 @@ on:
         required: false
         default: ""
         type: string
+      modules:
+        description: "Modules to build ('auto', 'all', or comma-separated: common,tk,ig,th,yt)"
+        required: false
+        default: "auto"
+        type: string
+      min_host_version:
+        description: "Minimum compatible host app version for modular script packages"
+        required: false
+        default: "3.4.0"
+        type: string
+      min_safe_version:
+        description: "Minimum safe modular package version (empty keeps current policy)"
+        required: false
+        default: ""
+        type: string
+      force_terminate:
+        description: "Force-terminate running outdated script tasks on server manifest check"
+        required: false
+        default: false
+        type: boolean
+      publish_legacy_monolith:
+        description: "Also build/upload legacy monolithic script binary and update libs_v2"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,6 +78,7 @@ jobs:
     outputs:
       version: ${{ steps.resolve-version.outputs.version }}
       tag: ${{ steps.resolve-version.outputs.tag }}
+      modules: ${{ steps.resolve-modules.outputs.modules }}
     steps:
       - name: Checkout tikmatrix-pro private repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,6 +86,7 @@ jobs:
           repository: tikmatrix/tikmatrix-pro
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
+          fetch-depth: 0
 
       - name: Resolve version
         id: resolve-version
@@ -68,7 +95,7 @@ jobs:
             if [[ "${{ inputs.publish_manifest }}" == "false" ]]; then
               VERSION="vverify-${GITHUB_RUN_ID}"
             else
-              VERSION="v$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)"
+              VERSION="v$(date -u +%Y.%m.%d.%H%M)-$(git rev-parse --short HEAD)"
             fi
             TAG="script-${VERSION}"
           else
@@ -79,6 +106,119 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "Resolved version: $VERSION"
           echo "Resolved tag: $TAG"
+
+      - name: Resolve modules
+        id: resolve-modules
+        env:
+          RAW_MODULES: ${{ inputs.modules }}
+          CURRENT_TAG: ${{ steps.resolve-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ALL_MODULES="common,tk,ig,th,yt"
+          REQ=$(echo "${RAW_MODULES:-auto}" | tr -d '[:space:]')
+          if [[ -z "$REQ" ]]; then
+            REQ="auto"
+          fi
+
+          SELECTED=""
+          if [[ "$REQ" == "all" ]]; then
+            SELECTED="$ALL_MODULES"
+          elif [[ "$REQ" == "auto" ]]; then
+            LAST_TAG=$(git tag --list 'script-*' --sort=-creatordate | grep -vxF "$CURRENT_TAG" | head -n1 || true)
+            if [[ -z "$LAST_TAG" ]]; then
+              echo "No prior script-* tag found; building all modules"
+              SELECTED="$ALL_MODULES"
+            else
+              CHANGED=$(git diff --name-only "${LAST_TAG}..HEAD" -- script/ crates/execution-auth/ || true)
+              echo "Diff vs ${LAST_TAG}:"
+              echo "${CHANGED:-<none>}"
+              if [[ -z "$CHANGED" ]]; then
+                echo "No diff found under script/ or crates/execution-auth/; building all modules"
+                SELECTED="$ALL_MODULES"
+              else
+                NEED_ALL=false
+                HAVE_TK=false
+                HAVE_IG=false
+                HAVE_TH=false
+                HAVE_YT=false
+                while IFS= read -r file; do
+                  [[ -z "$file" ]] && continue
+                  if [[ "$file" =~ ^crates/execution-auth/ ]] \
+                    || [[ "$file" =~ ^script/Cargo\.(toml|lock)$ ]] \
+                    || [[ "$file" =~ ^script/src/(lib|main)\.rs$ ]] \
+                    || [[ "$file" =~ ^script/src/common/ ]] \
+                    || [[ "$file" == "script/src/scripts/mod.rs" ]] \
+                    || [[ "$file" == "script/src/bin/script_common.rs" ]] \
+                    || [[ "$file" =~ ^script/src/scripts/(init|install|test|ai_agent|custom_script)(\.rs|/) ]]; then
+                    NEED_ALL=true
+                    break
+                  elif [[ "$file" =~ ^script/src/scripts/tk/ ]] || [[ "$file" == "script/src/bin/script_tk.rs" ]]; then
+                    HAVE_TK=true
+                  elif [[ "$file" =~ ^script/src/scripts/ig/ ]] || [[ "$file" == "script/src/bin/script_ig.rs" ]]; then
+                    HAVE_IG=true
+                  elif [[ "$file" =~ ^script/src/scripts/th/ ]] || [[ "$file" == "script/src/bin/script_th.rs" ]]; then
+                    HAVE_TH=true
+                  elif [[ "$file" =~ ^script/src/scripts/yt/ ]] || [[ "$file" == "script/src/bin/script_yt.rs" ]]; then
+                    HAVE_YT=true
+                  else
+                    echo "Unclassified script change '$file'; building all modules safely"
+                    NEED_ALL=true
+                    break
+                  fi
+                done <<< "$CHANGED"
+
+                if [[ "$NEED_ALL" == "true" ]]; then
+                  SELECTED="$ALL_MODULES"
+                else
+                  PARTS=()
+                  $HAVE_TK && PARTS+=("tk")
+                  $HAVE_IG && PARTS+=("ig")
+                  $HAVE_TH && PARTS+=("th")
+                  $HAVE_YT && PARTS+=("yt")
+                  if [[ ${#PARTS[@]} -eq 0 ]]; then
+                    SELECTED="$ALL_MODULES"
+                  else
+                    SELECTED=$(IFS=,; echo "${PARTS[*]}")
+                  fi
+                fi
+              fi
+            fi
+          else
+            HAS_COMMON=false
+            HAS_TK=false
+            HAS_IG=false
+            HAS_TH=false
+            HAS_YT=false
+            IFS=',' read -ra TOKENS <<< "$REQ"
+            for tok in "${TOKENS[@]}"; do
+              case "$tok" in
+                "") ;;
+                common) HAS_COMMON=true ;;
+                tk) HAS_TK=true ;;
+                ig) HAS_IG=true ;;
+                th) HAS_TH=true ;;
+                yt) HAS_YT=true ;;
+                *)
+                  echo "Invalid module token '$tok'; expected one of: common, tk, ig, th, yt" >&2
+                  exit 1
+                  ;;
+              esac
+            done
+            PARTS=()
+            $HAS_COMMON && PARTS+=("common")
+            $HAS_TK && PARTS+=("tk")
+            $HAS_IG && PARTS+=("ig")
+            $HAS_TH && PARTS+=("th")
+            $HAS_YT && PARTS+=("yt")
+            if [[ ${#PARTS[@]} -eq 0 ]]; then
+              echo "No valid modules specified in '$RAW_MODULES'" >&2
+              exit 1
+            fi
+            SELECTED=$(IFS=,; echo "${PARTS[*]}")
+          fi
+
+          echo "modules=$SELECTED" >> $GITHUB_OUTPUT
+          echo "Resolved modules: $SELECTED"
 
       - name: Create and push tag
         if: ${{ inputs.publish_manifest }}
@@ -104,6 +244,11 @@ jobs:
       branch: ${{ inputs.branch }}
       build_target: script
       publish_manifest: ${{ inputs.publish_manifest }}
+      modules: ${{ needs.create-tag.outputs.modules }}
+      min_host_version: ${{ inputs.min_host_version }}
+      min_safe_version: ${{ inputs.min_safe_version }}
+      force_terminate: ${{ inputs.force_terminate }}
+      publish_legacy_monolith: ${{ inputs.publish_legacy_monolith }}
     secrets: inherit
 
   build-script-macos:
@@ -115,6 +260,11 @@ jobs:
       branch: ${{ inputs.branch }}
       build_target: script
       publish_manifest: ${{ inputs.publish_manifest }}
+      modules: ${{ needs.create-tag.outputs.modules }}
+      min_host_version: ${{ inputs.min_host_version }}
+      min_safe_version: ${{ inputs.min_safe_version }}
+      force_terminate: ${{ inputs.force_terminate }}
+      publish_legacy_monolith: ${{ inputs.publish_legacy_monolith }}
     secrets: inherit
 
   build-script-linux:
@@ -126,6 +276,11 @@ jobs:
       branch: ${{ inputs.branch }}
       build_target: script
       publish_manifest: ${{ inputs.publish_manifest }}
+      modules: ${{ needs.create-tag.outputs.modules }}
+      min_host_version: ${{ inputs.min_host_version }}
+      min_safe_version: ${{ inputs.min_safe_version }}
+      force_terminate: ${{ inputs.force_terminate }}
+      publish_legacy_monolith: ${{ inputs.publish_legacy_monolith }}
     secrets: inherit
 
   private-r2-preflight:
