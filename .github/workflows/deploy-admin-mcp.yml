@@ -1,7 +1,7 @@
 name: Deploy Admin MCP to Cloudflare Workers
 run-name: Deploy admin-mcp → ${{ inputs.environment }} by ${{ github.actor }} 🚀
 
-# Admin Console Remote MCP = tikmatrix-pro/admin-mcp/ (https://mcp.niostack.com)
+# Admin Console Remote MCP = tikmatrix-platform/admin-mcp/ (https://mcp.niostack.com)
 # 仅手动触发，避免误推送直接上生产。
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ on:
           - production
           - dev
       branch:
-        description: "Branch to deploy from in tikmatrix-pro"
+        description: "Branch to deploy from in tikmatrix-platform"
         required: false
         default: main
         type: string
@@ -34,16 +34,16 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: tikmatrix-pro/admin-mcp
+        working-directory: tikmatrix-platform/admin-mcp
 
     steps:
-      - name: Checkout tikmatrix-pro repository
+      - name: Checkout tikmatrix-platform repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tikmatrix/tikmatrix-pro
+          repository: tikmatrix/tikmatrix-platform
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
+          path: tikmatrix-platform
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -63,7 +63,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
-          key: npm-admin-mcp-${{ runner.os }}-${{ hashFiles('tikmatrix-pro/admin-mcp/package.json') }}
+          key: npm-admin-mcp-${{ runner.os }}-${{ hashFiles('tikmatrix-platform/admin-mcp/package.json') }}
           restore-keys: |
             npm-admin-mcp-${{ runner.os }}-
 

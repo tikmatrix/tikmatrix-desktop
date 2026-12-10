@@ -43,10 +43,10 @@ jobs:
       version: ${{ steps.resolve-version.outputs.version }}
       tag: ${{ steps.resolve-version.outputs.tag }}
     steps:
-      - name: Checkout tikmatrix-pro private repository
+      - name: Checkout tikmatrix-platform private repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tikmatrix/tikmatrix-pro
+          repository: tikmatrix/tikmatrix-platform
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
 
@@ -121,13 +121,13 @@ jobs:
     needs: create-tag
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout tikmatrix-pro repository
+      - name: Checkout tikmatrix-platform repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tikmatrix/tikmatrix-pro
+          repository: tikmatrix/tikmatrix-platform
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
+          path: tikmatrix-platform
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
@@ -141,17 +141,17 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            tikmatrix-pro/target
-          key: ${{ runner.os }}-cargo-api-rs-${{ hashFiles('tikmatrix-pro/Cargo.lock') }}
+            tikmatrix-platform/target
+          key: ${{ runner.os }}-cargo-api-rs-${{ hashFiles('tikmatrix-platform/Cargo.lock') }}
 
       - name: Build release
-        run: cd tikmatrix-pro && cargo build -p tikmatrix-api-rs --release
+        run: cd tikmatrix-platform && cargo build -p tikmatrix-api-rs --release
 
       - name: Upload binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tikmatrix-binary
-          path: tikmatrix-pro/target/release/tikmatrix-api-rs
+          path: tikmatrix-platform/target/release/tikmatrix-api-rs
           # Job-to-job hand-off only. This repo is public, so its artifacts are
           # downloadable by anyone — keep the window as short as Actions allows.
           retention-days: 1
@@ -160,7 +160,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tikmatrix-static
-          path: tikmatrix-pro/server/src-rs/static/
+          path: tikmatrix-platform/server/src-rs/static/
           if-no-files-found: warn
           retention-days: 1
 
@@ -169,7 +169,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: geolite2-db
-          path: tikmatrix-pro/server/src-rs/data/GeoLite2-Country.mmdb
+          path: tikmatrix-platform/server/src-rs/data/GeoLite2-Country.mmdb
           if-no-files-found: error
           # MaxMind's licence forbids redistributing GeoLite2; a public artifact
           # is redistribution, so this must not linger.
@@ -193,17 +193,17 @@ jobs:
           token: ${{ secrets.REPO_TOKEN }}
           path: LinuxConfig
 
-      # The production .env lives in the private tikmatrix-pro repo. Check it out
+      # The production .env lives in the private tikmatrix-platform repo. Check it out
       # here (sparse, just that one file) rather than shipping it through a build
       # artifact: this workflow runs in a public repo, and artifacts of public
       # repos are downloadable by anyone.
       - name: Checkout production env file
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tikmatrix/tikmatrix-pro
+          repository: tikmatrix/tikmatrix-platform
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
+          path: tikmatrix-platform
           sparse-checkout: server/src-rs/.env.prod
           sparse-checkout-cone-mode: false
 
@@ -236,7 +236,7 @@ jobs:
           SSH_KEY_FILE: ~/.ssh/deploy_key
           REMOTE_DIR: /home/deploy/apps/tikmatrix-api-rs
           DEPLOY_GEOLITE: ${{ inputs.deploy_geolite }}
-          ENV_PROD_FILE: tikmatrix-pro/server/src-rs/.env.prod
+          ENV_PROD_FILE: tikmatrix-platform/server/src-rs/.env.prod
           SUPPORT_SENDER_TOKEN: ${{ secrets.SUPPORT_SENDER_TOKEN }}
           SUPPORT_CONTROL_BOT_TOKEN: ${{ secrets.SUPPORT_CONTROL_BOT_TOKEN }}
           SUPPORT_CONTROL_OWNER_ID: ${{ secrets.SUPPORT_CONTROL_OWNER_ID }}

@@ -62,6 +62,19 @@ jobs:
             --header 'Content-Type: application/json' --data '{}' "$REPO_URL/issues")
           [[ "$status" == 422 ]] || { echo "Engineering credential could not write Issues (HTTP $status)" >&2; exit 1; }
           echo 'Engineering issue credential verified for tikmatrix/tikmatrix-pro'
+          PLATFORM_REPO_URL=https://api.github.com/repos/tikmatrix/tikmatrix-platform
+          if platform_repo=$(github --fail "$PLATFORM_REPO_URL" 2>/dev/null) \
+            && jq -e '.private == true and .has_issues == true' <<< "$platform_repo" >/dev/null; then
+            pstatus=$(github --output /dev/null --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' --data '{}' "$PLATFORM_REPO_URL/issues")
+            if [[ "$pstatus" == 422 ]]; then
+              echo 'Engineering issue credential verified for tikmatrix/tikmatrix-platform'
+            else
+              echo "::warning::Engineering issue credential could not write Issues on tikmatrix/tikmatrix-platform (HTTP $pstatus); grant Issues write scope on tikmatrix-platform so backend code_fix issues succeed"
+            fi
+          else
+            echo "::warning::Engineering issue credential cannot access tikmatrix/tikmatrix-platform; grant repository access + Issues write scope for backend code_fix delivery"
+          fi
           BROWSER_REPO_URL=https://api.github.com/repos/tikmatrix/tikmatrix-browser
           if browser_repo=$(github --fail "$BROWSER_REPO_URL" 2>/dev/null) \
             && jq -e '.private == true and .has_issues == true' <<< "$browser_repo" >/dev/null; then
@@ -138,7 +151,7 @@ jobs:
           set -euo pipefail
           AGENT_ACTION="$1"
           SOURCE_REF="$2"
-          REPO_DIR=/opt/tikmatrix-support/repo
+          REPO_DIR=/opt/tikmatrix-support/platform
           cd "$REPO_DIR"
           DEPLOY_TMP=""
           trap 'rm -f -- /etc/.tikmatrix-support-agent.env.patch "${DEPLOY_TMP:+${DEPLOY_TMP}/update.sh}" "${DEPLOY_TMP:+${DEPLOY_TMP}/drain.mjs}" "${DEPLOY_TMP:+${DEPLOY_TMP}/merge-agent-env.sh}"; [ -n "${DEPLOY_TMP:-}" ] && rmdir -- "$DEPLOY_TMP" 2>/dev/null || true' EXIT

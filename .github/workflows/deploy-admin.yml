@@ -1,7 +1,7 @@
 name: Deploy Admin Backend to Cloudflare Workers
 run-name: Deploy admin backend → ${{ inputs.environment }} by ${{ github.actor }} 🚀
 
-# 管理后台 = tikmatrix-pro 的 server/ 目录
+# 管理后台 = tikmatrix-platform 的 server/ 目录
 # （vue-element-admin 前端 + functions/ 下的 Cloudflare Worker 接口）
 # 仅手动触发，避免误推送直接上生产。
 on:
@@ -15,7 +15,7 @@ on:
         options:
           - production
       branch:
-        description: "Branch to build from in tikmatrix-pro"
+        description: "Branch to build from in tikmatrix-platform"
         required: false
         default: main
         type: string
@@ -34,16 +34,16 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: tikmatrix-pro/server
+        working-directory: tikmatrix-platform/server
 
     steps:
-      - name: Checkout tikmatrix-pro repository
+      - name: Checkout tikmatrix-platform repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: tikmatrix/tikmatrix-pro
+          repository: tikmatrix/tikmatrix-platform
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
+          path: tikmatrix-platform
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -62,7 +62,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
-          key: npm-admin-${{ runner.os }}-${{ hashFiles('tikmatrix-pro/server/package.json') }}
+          key: npm-admin-${{ runner.os }}-${{ hashFiles('tikmatrix-platform/server/package.json') }}
           restore-keys: |
             npm-admin-${{ runner.os }}-
 
