@@ -133,18 +133,17 @@ jobs:
               printf 'SUPPORT_ISSUE_GITHUB_TOKEN=%s\n' "$ISSUE_TOKEN"
             } | ssh "${SSH_OPTS[@]}" \
                 "$SSH_TARGET" "sudo sh -c 'umask 077; rm -f -- /etc/.tikmatrix-support-agent.env.patch; cat > /etc/tikmatrix-support-sender.env'"
-            if [[ -n "$DEEPSEEK_API_KEY" || -n "$GEMINI_API_KEY" || -n "$TURSO_API_TOKEN" || -n "$MCP_READONLY_BEARER_TOKEN" ]]; then
-              {
-                if [[ -n "$DEEPSEEK_API_KEY" ]]; then printf 'DEEPSEEK_API_KEY=%s\n' "$DEEPSEEK_API_KEY"; fi
-                if [[ -n "$GEMINI_API_KEY" ]]; then printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY"; fi
-                if [[ -n "$TURSO_API_TOKEN" ]]; then printf 'TURSO_API_TOKEN=%s\n' "$TURSO_API_TOKEN"; fi
-                if [[ -n "$MCP_READONLY_BEARER_TOKEN" ]]; then
-                  printf 'ADMIN_MCP_URL=https://mcp.niostack.com/mcp\n'
-                  printf 'MCP_READONLY_BEARER_TOKEN=%s\n' "$MCP_READONLY_BEARER_TOKEN"
-                fi
-              } | ssh "${SSH_OPTS[@]}" \
-                  "$SSH_TARGET" "sudo sh -c 'umask 077; cat > /etc/.tikmatrix-support-agent.env.patch'"
-            fi
+            {
+              printf 'SUPPORT_AGENT_PLATFORM_REPO=/opt/tikmatrix-support/platform\n'
+              if [[ -n "$DEEPSEEK_API_KEY" ]]; then printf 'DEEPSEEK_API_KEY=%s\n' "$DEEPSEEK_API_KEY"; fi
+              if [[ -n "$GEMINI_API_KEY" ]]; then printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY"; fi
+              if [[ -n "$TURSO_API_TOKEN" ]]; then printf 'TURSO_API_TOKEN=%s\n' "$TURSO_API_TOKEN"; fi
+              if [[ -n "$MCP_READONLY_BEARER_TOKEN" ]]; then
+                printf 'ADMIN_MCP_URL=https://mcp.niostack.com/mcp\n'
+                printf 'MCP_READONLY_BEARER_TOKEN=%s\n' "$MCP_READONLY_BEARER_TOKEN"
+              fi
+            } | ssh "${SSH_OPTS[@]}" \
+                "$SSH_TARGET" "sudo sh -c 'umask 077; cat > /etc/.tikmatrix-support-agent.env.patch'"
           fi
           ssh "${SSH_OPTS[@]}" \
             "$SSH_TARGET" "sudo bash -s -- '$AGENT_ACTION' '$SOURCE_REF'" <<'REMOTE'
@@ -152,6 +151,36 @@ jobs:
           AGENT_ACTION="$1"
           SOURCE_REF="$2"
           REPO_DIR=/opt/tikmatrix-support/platform
+          if [ ! -d "$REPO_DIR/.git" ]; then
+            SERVICE_HOME="$(getent passwd support-agent | cut -d: -f6 || true)"
+            SSH_DIR="$SERVICE_HOME/.ssh"
+            PLAT_KEY="$SSH_DIR/id_ed25519_platform"
+            install -d -o support-agent -g support-agent -m 0700 "$SSH_DIR"
+            if [ ! -f "$PLAT_KEY" ]; then
+              sudo -u support-agent ssh-keygen -q -t ed25519 -N "" -C "support-agent@sociflux-platform" -f "$PLAT_KEY"
+            fi
+            SSH_CFG="$SSH_DIR/config"
+            if ! grep -q '^Host github-platform$' "$SSH_CFG" 2>/dev/null; then
+              {
+                printf '\nHost github-platform\n'
+                printf '  HostName github.com\n'
+                printf '  User git\n'
+                printf '  IdentityFile %s\n' "$PLAT_KEY"
+                printf '  IdentitiesOnly yes\n'
+              } >> "$SSH_CFG"
+              chown support-agent:support-agent "$SSH_CFG"
+              chmod 0600 "$SSH_CFG"
+            fi
+            install -d -m 0755 "$(dirname "$REPO_DIR")"
+            install -d -o support-agent -g support-agent -m 0755 "$REPO_DIR"
+            if ! sudo -u support-agent git clone --quiet --branch main --single-branch git@github-platform:tikmatrix/tikmatrix-platform.git "$REPO_DIR"; then
+              rm -rf -- "$REPO_DIR" 2>/dev/null || true
+              echo "PLATFORM_DEPLOY_PUBKEY: $(cat "${PLAT_KEY}.pub")"
+              echo "Add the deploy key above (read-only) to tikmatrix/tikmatrix-platform and re-run this workflow." >&2
+              exit 1
+            fi
+            echo "bootstrapped $REPO_DIR at $(sudo -u support-agent git -C "$REPO_DIR" rev-parse --short HEAD)"
+          fi
           cd "$REPO_DIR"
           DEPLOY_TMP=""
           trap 'rm -f -- /etc/.tikmatrix-support-agent.env.patch "${DEPLOY_TMP:+${DEPLOY_TMP}/update.sh}" "${DEPLOY_TMP:+${DEPLOY_TMP}/drain.mjs}" "${DEPLOY_TMP:+${DEPLOY_TMP}/merge-agent-env.sh}"; [ -n "${DEPLOY_TMP:-}" ] && rmdir -- "$DEPLOY_TMP" 2>/dev/null || true' EXIT
