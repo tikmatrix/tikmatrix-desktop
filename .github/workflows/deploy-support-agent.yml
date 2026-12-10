@@ -61,7 +61,20 @@ jobs:
           status=$(github --output /dev/null --write-out '%{http_code}' \
             --header 'Content-Type: application/json' --data '{}' "$REPO_URL/issues")
           [[ "$status" == 422 ]] || { echo "Engineering credential could not write Issues (HTTP $status)" >&2; exit 1; }
-          echo 'Engineering issue credential verified'
+          echo 'Engineering issue credential verified for tikmatrix/tikmatrix-pro'
+          BROWSER_REPO_URL=https://api.github.com/repos/tikmatrix/tikmatrix-browser
+          if browser_repo=$(github --fail "$BROWSER_REPO_URL" 2>/dev/null) \
+            && jq -e '.private == true and .has_issues == true' <<< "$browser_repo" >/dev/null; then
+            bstatus=$(github --output /dev/null --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' --data '{}' "$BROWSER_REPO_URL/issues")
+            if [[ "$bstatus" == 422 ]]; then
+              echo 'Engineering issue credential verified for tikmatrix/tikmatrix-browser'
+            else
+              echo "::warning::Engineering issue credential could not write Issues on tikmatrix/tikmatrix-browser (HTTP $bstatus); grant Issues write scope on tikmatrix-browser so MaskMatrix code_fix issues succeed"
+            fi
+          else
+            echo "::warning::Engineering issue credential cannot access tikmatrix/tikmatrix-browser; grant repository access + Issues write scope for MaskMatrix code_fix delivery"
+          fi
 
       - name: Install the deploy key
         env:
