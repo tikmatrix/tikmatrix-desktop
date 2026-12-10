@@ -1,0 +1,86 @@
+name: Announce to Community Channels
+run-name: ${{ github.actor }} is posting a community announcement (${{ inputs.kind }}) 📣
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "Announcement kind"
+        required: true
+        default: "browser"
+        type: choice
+        options:
+          - browser
+          - client
+          - script
+          - apk
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+        type: string
+      title:
+        description: "Optional custom headline (used by browser announcements)"
+        required: false
+        default: ""
+        type: string
+      subtitle:
+        description: "Optional custom subtitle"
+        required: false
+        default: ""
+        type: string
+      platforms:
+        description: "Platforms"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - windows
+          - macos
+          - linux
+      gray_percentage:
+        description: "Rollout percentage (0-100)"
+        required: false
+        default: "100"
+        type: string
+      notes:
+        description: "Bullet points separated by \\n"
+        required: true
+        type: string
+      video_url:
+        description: "Optional HTTPS URL to an MP4 promo video attached to Telegram & Discord"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Preview only without posting to Telegram/Discord"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout announcement script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Post or preview announcement
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          KIND: ${{ inputs.kind }}
+          VERSION: ${{ inputs.version }}
+          TITLE: ${{ inputs.title }}
+          SUBTITLE: ${{ inputs.subtitle }}
+          PLATFORMS: ${{ inputs.platforms }}
+          GRAY_PERCENTAGE: ${{ inputs.gray_percentage }}
+          NOTES: ${{ inputs.notes }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: node .github/scripts/community-announce.mjs

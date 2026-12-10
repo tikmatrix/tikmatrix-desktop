@@ -35,6 +35,9 @@ const PLATFORM_NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux' }
 
 // Telegram rejects messages above 4096 characters; keep room for the rest.
 const MAX_NOTES_TELEGRAM = 3000
+const TELEGRAM_CAPTION_MAX = 1024
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024
+const VIDEO_UPLOAD_MIN_TIMEOUT_MS = 60000
 // Discord embed description max is 4096 chars; keep room for header/links/footer.
 const MAX_NOTES_DISCORD = 2800
 const DISCORD_TITLE_MAX = 256
@@ -48,9 +51,11 @@ const ALLOWED_DISCORD_HOSTS = new Set([
 ])
 const EMBED_COLORS = {
   client: 0x4f46e5,
+  browser: 0x6366f1,
   script: 0x0ea5e9,
   apk: 0x10b981,
 }
+const MASKMATRIX_SITE = 'https://mask.tikmatrix.com'
 
 const env = (k, d = '') => (process.env[k] ?? d).trim()
 
@@ -124,12 +129,16 @@ export function buildAnnouncement({
   platforms = 'all',
   grayPercentage = '0',
   notes = '',
+  title: rawTitle = '',
+  subtitle: rawSubtitle = '',
   date = new Date().toISOString().slice(0, 10),
   timestamp = new Date().toISOString(),
 }) {
   const cleanKind = String(kind ?? '').trim()
   const cleanVersion = String(rawVersion ?? '').trim().replace(/^v/, '')
   const cleanNotes = String(notes ?? '').trim()
+  const customTitle = String(rawTitle ?? '').trim()
+  const customSubtitle = String(rawSubtitle ?? '').trim()
 
   if (cleanKind === 'client') {
     if (!/^\d+\.\d+\.\d+/.test(cleanVersion)) {
@@ -185,6 +194,35 @@ export function buildAnnouncement({
     }
   }
 
+  if (cleanKind === 'browser') {
+    if (!/^\d+\.\d+\.\d+/.test(cleanVersion)) {
+      throw new Error(`browser VERSION must be x.y.z, got "${cleanVersion}"`)
+    }
+    const gray = Number(grayPercentage || '0')
+    const title = customTitle || `MaskMatrix v${cleanVersion} is out`
+    const subtitle = customSubtitle || 'Local Anti-Detect Browser by TikMatrix · Windows & macOS'
+    const rollout = gray >= 100
+      ? 'Available to everyone now — start free forever with 5 isolated profiles and 2 concurrent seats.'
+      : 'Rolling out gradually via in-app auto-update. Want it right away? Download the latest installer from the website.'
+
+    return {
+      kind: 'browser',
+      emoji: '🛡️',
+      title,
+      headingSuffix: '',
+      subtitle,
+      platformLine: resolvePlatformLine(platforms),
+      notes: cleanNotes,
+      footerText: rollout,
+      links: [
+        { label: 'Website', url: MASKMATRIX_SITE },
+        { label: 'Download', url: `${MASKMATRIX_SITE}/download` },
+        { label: 'Guides', url: `${MASKMATRIX_SITE}/docs` },
+      ],
+      timestamp,
+    }
+  }
+
   if (cleanKind === 'apk') {
     const hasSemver = /^\d+\.\d+\.\d+/.test(cleanVersion)
     return {
@@ -201,7 +239,7 @@ export function buildAnnouncement({
     }
   }
 
-  throw new Error(`KIND must be client, script or apk, got "${cleanKind}"`)
+  throw new Error(`KIND must be client, browser, script or apk, got "${cleanKind}"`)
 }
 
 export function formatTelegramHtml(announcement) {
@@ -267,7 +305,85 @@ export function formatDiscordPayload(announcement) {
   }
 }
 
-async function postTelegram({ fetchImpl, token, chatId, text, timeoutMs }) {
+export async function loadVideoAsset({
+  videoPath = '',
+  videoUrl = '',
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+}) {
+  const cleanPath = String(videoPath ?? '').trim()
+  const cleanUrl = String(videoUrl ?? '').trim()
+  if (!cleanPath && !cleanUrl) return null
+
+  if (cleanPath) {
+    const buf = fs.readFileSync(cleanPath)
+    if (buf.byteLength === 0) throw new Error(`VIDEO_PATH is empty: ${cleanPath}`)
+    if (buf.byteLength > MAX_VIDEO_BYTES) {
+      throw new Error(`VIDEO_PATH exceeds ${MAX_VIDEO_BYTES} bytes (${buf.byteLength})`)
+    }
+    return {
+      bytes: new Uint8Array(buf),
+      fileName: path.basename(cleanPath) || 'promo.mp4',
+      contentType: 'video/mp4',
+    }
+  }
+
+  let parsed
+  try {
+    parsed = new URL(cleanUrl)
+  } catch {
+    throw new Error('VIDEO_URL is not a valid URL')
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('VIDEO_URL must use https://')
+  }
+  const res = await fetchImpl(cleanUrl, {
+    method: 'GET',
+    signal: AbortSignal.timeout(Math.max(timeoutMs, VIDEO_UPLOAD_MIN_TIMEOUT_MS)),
+  })
+  if (!res.ok) {
+    throw new Error(`Failed downloading VIDEO_URL (${res.status})`)
+  }
+  const arr = new Uint8Array(await res.arrayBuffer())
+  if (arr.byteLength === 0) throw new Error('VIDEO_URL returned empty body')
+  if (arr.byteLength > MAX_VIDEO_BYTES) {
+    throw new Error(`VIDEO_URL exceeds ${MAX_VIDEO_BYTES} bytes (${arr.byteLength})`)
+  }
+  const rawName = path.basename(parsed.pathname) || 'promo.mp4'
+  const fileName = rawName.toLowerCase().endsWith('.mp4') ? rawName : `${rawName}.mp4`
+  return { bytes: arr, fileName, contentType: 'video/mp4' }
+}
+
+async function postTelegram({ fetchImpl, token, chatId, text, video = null, timeoutMs }) {
+  if (video) {
+    const uploadTimeout = Math.max(timeoutMs, VIDEO_UPLOAD_MIN_TIMEOUT_MS)
+    const fitsCaption = text.length <= TELEGRAM_CAPTION_MAX
+    const form = new FormData()
+    form.set('chat_id', chatId)
+    form.set('supports_streaming', 'true')
+    if (fitsCaption) {
+      form.set('caption', text)
+      form.set('parse_mode', 'HTML')
+    }
+    form.set('video', new Blob([video.bytes], { type: video.contentType }), video.fileName)
+
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendVideo`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(uploadTimeout),
+      body: form,
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok || !body.ok) {
+      throw new Error(`Telegram refused the video (${res.status}): ${body.description || 'no description'}`)
+    }
+    if (fitsCaption) {
+      return { chatId, messageId: body.result?.message_id ?? null }
+    }
+    // Caption exceeded 1024 chars: follow up with the full formatted message.
+    const msgRes = await postTelegram({ fetchImpl, token, chatId, text, video: null, timeoutMs })
+    return { chatId, messageId: msgRes.messageId, videoMessageId: body.result?.message_id ?? null }
+  }
+
   const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -287,13 +403,26 @@ async function postTelegram({ fetchImpl, token, chatId, text, timeoutMs }) {
   return { chatId, messageId: body.result?.message_id ?? null }
 }
 
-async function postDiscord({ fetchImpl, webhookUrl, payload, timeoutMs }) {
-  const res = await fetchImpl(webhookUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    signal: AbortSignal.timeout(timeoutMs),
-    body: JSON.stringify(payload),
-  })
+async function postDiscord({ fetchImpl, webhookUrl, payload, video = null, timeoutMs }) {
+  let reqInit
+  if (video) {
+    const form = new FormData()
+    form.set('payload_json', JSON.stringify(payload))
+    form.set('files[0]', new Blob([video.bytes], { type: video.contentType }), video.fileName)
+    reqInit = {
+      method: 'POST',
+      signal: AbortSignal.timeout(Math.max(timeoutMs, VIDEO_UPLOAD_MIN_TIMEOUT_MS)),
+      body: form,
+    }
+  } else {
+    reqInit = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(payload),
+    }
+  }
+  const res = await fetchImpl(webhookUrl, reqInit)
   if (res.status === 204) {
     return { messageId: null }
   }
@@ -316,6 +445,7 @@ export async function sendAnnouncement({
   telegramToken = '',
   telegramChatId = '@tikmatrix_chat',
   discordWebhookUrl = '',
+  video = null,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
 }) {
@@ -334,7 +464,7 @@ export async function sendAnnouncement({
   if (token) {
     const text = formatTelegramHtml(announcement)
     tasks.push(
-      postTelegram({ fetchImpl, token, chatId, text, timeoutMs })
+      postTelegram({ fetchImpl, token, chatId, text, video, timeoutMs })
         .then((res) => {
           statuses.telegram = 'sent'
           details.telegram = res
@@ -360,7 +490,7 @@ export async function sendAnnouncement({
     if (validatedUrl) {
       const payload = formatDiscordPayload(announcement)
       tasks.push(
-        postDiscord({ fetchImpl, webhookUrl: validatedUrl, payload, timeoutMs })
+        postDiscord({ fetchImpl, webhookUrl: validatedUrl, payload, video, timeoutMs })
           .then((res) => {
             statuses.discord = 'sent'
             details.discord = res
@@ -406,25 +536,34 @@ async function main() {
     platforms: env('PLATFORMS', 'all'),
     grayPercentage: env('GRAY_PERCENTAGE', '0'),
     notes: env('NOTES'),
+    title: env('TITLE'),
+    subtitle: env('SUBTITLE'),
   })
 
   const telegramText = formatTelegramHtml(announcement)
   const discordPayload = formatDiscordPayload(announcement)
+  const videoUrl = env('VIDEO_URL')
+  const videoPath = env('VIDEO_PATH')
 
   if (env('DRY_RUN')) {
     console.log('=== Telegram Preview ===')
     console.log(telegramText)
+    if (videoUrl || videoPath) {
+      console.log(`\n=== Attached Video ===\n${videoPath || videoUrl} (Telegram caption length: ${telegramText.length}/${TELEGRAM_CAPTION_MAX})`)
+    }
     console.log('\n=== Discord Webhook Payload Preview ===')
     console.log(JSON.stringify(discordPayload, null, 2))
     return
   }
 
   const timeoutMs = resolveTimeoutMs(env('ANNOUNCE_TIMEOUT_MS'))
+  const video = await loadVideoAsset({ videoPath, videoUrl, timeoutMs })
   const result = await sendAnnouncement({
     announcement,
     telegramToken: env('BOT_TOKEN'),
     telegramChatId: env('CHAT_ID') || '@tikmatrix_chat',
     discordWebhookUrl: env('DISCORD_RELEASE_WEBHOOK_URL'),
+    video,
     timeoutMs,
   })
 

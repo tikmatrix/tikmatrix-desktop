@@ -255,3 +255,73 @@ test('CLI DRY_RUN=1 prints Telegram and Discord previews cleanly', () => {
   assert.match(proc.stdout, /=== Discord Webhook Payload Preview ===/)
   assert.match(proc.stdout, /"username": "TikMatrix Releases"/)
 })
+
+test('formatTelegramHtml and formatDiscordPayload for MaskMatrix browser release', () => {
+  const ann = buildAnnouncement({
+    kind: 'browser',
+    version: '1.0.0',
+    platforms: 'all',
+    grayPercentage: '100',
+    title: 'Introducing MaskMatrix v1.0.0 — Local Anti-Detect Browser by TikMatrix',
+    notes: '- Native Chromium 148 fingerprint isolation\n- Per-profile Rust SOCKS5 proxy forwarding\n- One-click TikMatrix Pro account import',
+    timestamp: '2026-12-10T00:00:00.000Z',
+  })
+
+  const tg = formatTelegramHtml(ann)
+  assert.match(tg, /^🛡️ <b>Introducing MaskMatrix v1\.0\.0 — Local Anti-Detect Browser by TikMatrix<\/b>/)
+  assert.match(tg, /Local Anti-Detect Browser by TikMatrix · Windows &amp; macOS/)
+  assert.match(tg, /Website: https:\/\/mask\.tikmatrix\.com/)
+  assert.match(tg, /Download: https:\/\/mask\.tikmatrix\.com\/download/)
+  assert.match(tg, /5 isolated profiles and 2 concurrent seats/)
+
+  const discord = formatDiscordPayload(ann)
+  assert.equal(discord.embeds[0].color, 0x6366f1)
+  assert.match(discord.embeds[0].description, /\[Download\]\(https:\/\/mask\.tikmatrix\.com\/download\)/)
+})
+
+test('attaches MP4 video via Telegram sendVideo and Discord multipart payload_json + files[0]', async () => {
+  const ann = buildAnnouncement({
+    kind: 'browser',
+    version: '1.0.0',
+    grayPercentage: '100',
+    notes: '- Native Chromium 148\n- Per-profile Rust SOCKS5',
+  })
+  const calls = []
+  const fetchMock = async (url, init) => {
+    calls.push({ url, body: init.body })
+    if (url.includes('telegram.org')) {
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 202 } }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ id: '777888999' }), { status: 200 })
+  }
+
+  const fakeVideo = {
+    bytes: new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]),
+    fileName: 'maskmatrix-v1-promo-16x9.mp4',
+    contentType: 'video/mp4',
+  }
+
+  const res = await sendAnnouncement({
+    announcement: ann,
+    telegramToken: '123456:FAKE_TG_TOKEN',
+    discordWebhookUrl: 'https://discord.com/api/webhooks/111/secret-token',
+    video: fakeVideo,
+    fetchImpl: fetchMock,
+  })
+
+  assert.equal(res.ok, true)
+  assert.deepEqual(res.statuses, { telegram: 'sent', discord: 'sent' })
+  const tgCall = calls.find((c) => c.url.includes('telegram.org'))
+  assert.match(tgCall.url, /\/sendVideo$/)
+  assert.ok(tgCall.body instanceof FormData)
+  assert.equal(tgCall.body.get('chat_id'), '@tikmatrix_chat')
+  assert.equal(tgCall.body.get('parse_mode'), 'HTML')
+  assert.equal(tgCall.body.get('supports_streaming'), 'true')
+  assert.ok(tgCall.body.get('video') instanceof Blob)
+
+  const dcCall = calls.find((c) => c.url.includes('discord.com'))
+  assert.ok(dcCall.body instanceof FormData)
+  const payloadJson = JSON.parse(dcCall.body.get('payload_json'))
+  assert.equal(payloadJson.embeds[0].color, 0x6366f1)
+  assert.ok(dcCall.body.get('files[0]') instanceof Blob)
+})
