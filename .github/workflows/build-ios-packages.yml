@@ -1,0 +1,240 @@
+name: Build iOS Script Packages
+run-name: ${{ github.actor }} is building iOS QJS & Rules Packages 🚀
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (e.g., 3.5.1.fix_ig_post; 'auto' generates 3.5.1.<date>.<shortsha>)"
+        required: false
+        default: "auto"
+        type: string
+      branch:
+        description: "Branch or ref in tikmatrix-pro to build from"
+        required: false
+        default: "main"
+        type: string
+      packages:
+        description: "Filter: 'all', 'rules', 'scripts', platform ('tk,ig,th,yt'), or package key"
+        required: false
+        default: "all"
+        type: string
+      min_host_version:
+        description: "Minimum compatible host app version"
+        required: false
+        default: "3.5.1"
+        type: string
+      min_safe_version:
+        description: "Minimum safe package version (empty keeps current policy)"
+        required: false
+        default: ""
+        type: string
+      force_terminate:
+        description: "Force-terminate outdated running tasks on server manifest check"
+        required: false
+        default: false
+        type: boolean
+      publish_manifest:
+        description: "Upload to R2 and publish packages to live manifest"
+        required: false
+        default: true
+        type: boolean
+      notes:
+        description: "What changed, in English (recorded in package release notes)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-packages:
+    runs-on: macos-15
+    steps:
+      - name: Checkout tikmatrix-pro
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: ${{ inputs.branch }}
+          path: tikmatrix-pro
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tikmatrix-pro/target
+          key: ${{ runner.os }}-ios-qjs-cargo-${{ hashFiles('tikmatrix-pro/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-qjs-cargo-
+
+      - name: Resolve version
+        id: resolve-version
+        working-directory: tikmatrix-pro
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+          MIN_HOST: ${{ inputs.min_host_version }}
+          PUBLISH_MANIFEST: ${{ inputs.publish_manifest }}
+        run: |
+          set -euo pipefail
+          REQ=$(echo "${RAW_VERSION:-auto}" | tr -d '[:space:]')
+          HOST_PREFIX="${MIN_HOST:-3.5.1}"
+          HOST_PREFIX="${HOST_PREFIX#v}"
+          if [[ "$REQ" == "auto" || -z "$REQ" ]]; then
+            if [[ "$PUBLISH_MANIFEST" == "false" ]]; then
+              VER="${HOST_PREFIX}.verify_${GITHUB_RUN_ID}"
+            else
+              VER="${HOST_PREFIX}.r$(date -u +%Y%m%d%H%M)_$(git rev-parse --short HEAD)"
+            fi
+          else
+            VER="${REQ#v}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved iOS package version: ${VER}"
+
+      - name: Ensure zstd CLI is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            brew install zstd
+          fi
+          zstd --version
+
+      - name: Build QuickJS bytecode compiler CLI
+        working-directory: tikmatrix-pro
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          printf '<!doctype html><html></html>\n' > dist/index.html
+          cargo build --manifest-path src-tauri/Cargo.toml --features ios-live-cli
+          BIN_PATH="$PWD/target/debug/TikMatrix"
+          if [[ ! -x "$BIN_PATH" ]]; then
+            echo "Expected compiler binary at $BIN_PATH" >&2
+            exit 1
+          fi
+          echo "TIKMATRIX_QJS_BIN=${BIN_PATH}" >> "$GITHUB_ENV"
+
+      - name: Run iOS packaging verification tests
+        working-directory: tikmatrix-pro
+        run: node --test scripts/ios-packaging.test.mjs
+
+      - name: Compile, bundle, and sign iOS packages
+        working-directory: tikmatrix-pro
+        env:
+          VERSION_DIR: ${{ steps.resolve-version.outputs.version }}
+          FILTER: ${{ inputs.packages }}
+          MIN_HOST_VERSION: ${{ inputs.min_host_version }}
+          MIN_SAFE_VERSION: ${{ inputs.min_safe_version }}
+          FORCE_TERMINATE: ${{ inputs.force_terminate }}
+          NOTES: ${{ inputs.notes }}
+          SCRIPT_PACKAGE_SIGNING_KEY: ${{ secrets.SCRIPT_PACKAGE_SIGNING_KEY }}
+          PUBLISH_MANIFEST: ${{ inputs.publish_manifest }}
+        run: |
+          set -euo pipefail
+          if [[ "$PUBLISH_MANIFEST" == "true" && -z "${SCRIPT_PACKAGE_SIGNING_KEY:-}" ]]; then
+            echo "Error: SCRIPT_PACKAGE_SIGNING_KEY secret is required when publish_manifest=true" >&2
+            exit 1
+          fi
+          ARGS=(
+            "--version" "$VERSION_DIR"
+            "--filter" "${FILTER:-all}"
+            "--out-dir" "../pkg-upload"
+            "--min-host-version" "${MIN_HOST_VERSION:-3.5.1}"
+            "--notes" "${NOTES:-}"
+          )
+          if [[ -n "${MIN_SAFE_VERSION:-}" ]]; then
+            ARGS+=("--min-safe-version" "$MIN_SAFE_VERSION")
+          fi
+          if [[ "${FORCE_TERMINATE}" == "true" ]]; then
+            ARGS+=("--force-terminate")
+          fi
+          node scripts/build-ios-all.mjs "${ARGS[@]}"
+
+          # Stage a clean R2 tree with only final artifacts (never upload manifest-batch.json,
+          # publish-payload.json, or uncompressed script.qbc alongside script.qbc.zst).
+          rm -rf ../pkg-r2
+          mkdir -p ../pkg-r2
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const batch = JSON.parse(fs.readFileSync("../pkg-upload/manifest-batch.json", "utf8"));
+            for (const p of batch.packages) {
+              const rel = path.relative(path.resolve("../pkg-upload"), p.artifactPath);
+              const dest = path.join("../pkg-r2", rel);
+              fs.mkdirSync(path.dirname(dest), { recursive: true });
+              fs.copyFileSync(p.artifactPath, dest);
+              console.log("Staged R2 artifact:", rel);
+            }
+          '
+
+      - name: Upload iOS packages to R2
+        if: ${{ inputs.publish_manifest }}
+        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          r2-bucket: matrix-script-private
+          source-dir: ./pkg-r2
+          destination-dir: script/pkg
+
+      - name: Publish iOS packages to live manifest
+        if: ${{ inputs.publish_manifest }}
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const batch = JSON.parse(fs.readFileSync("./pkg-upload/manifest-batch.json", "utf8"));
+            for (const p of batch.packages) {
+              if (!p.publishPayload) {
+                console.error("Missing publishPayload for", p.packageKey);
+                process.exit(1);
+              }
+              process.stdout.write(JSON.stringify(p.publishPayload) + "\n");
+            }
+          ' | while IFS= read -r PAYLOAD; do
+            PKG_KEY=$(PAYLOAD="$PAYLOAD" node -e 'console.log(JSON.parse(process.env.PAYLOAD).package_key)')
+            echo "Publishing ${PKG_KEY}..."
+            curl -fsS -X POST \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Bearer ${API_KEY}" \
+              -d "$PAYLOAD" \
+              "https://api.tikmatrix.com/ci/publish_script_package"
+            echo ""
+          done
+
+      - name: Send Telegram notification
+        if: always()
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VERSION_DIR: ${{ steps.resolve-version.outputs.version }}
+          FILTER: ${{ inputs.packages }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [[ "$JOB_STATUS" == "success" ]]; then ICON="✅"; else ICON="❌"; fi
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          MSG=$(printf '%s\n%s\n%s\n%s' \
+            "${ICON} ${{ github.workflow }}" \
+            "Version: ${VERSION_DIR} | Packages: ${FILTER} | Branch: ${{ inputs.branch }}" \
+            "Published: ${{ inputs.publish_manifest }}" \
+            "Run: ${RUN_URL}")
+          curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            --data-urlencode 'link_preview_options={"is_disabled":true}' \
+            --data-urlencode "text=${MSG}"
