@@ -39,7 +39,7 @@ on:
         default: true
         type: boolean
       notes:
-        description: "What changed, in English (recorded in package release notes)"
+        description: "What changed, in English (posted to Telegram/Discord community channels and recorded in package release notes)"
         required: false
         default: ""
         type: string
@@ -54,6 +54,8 @@ permissions:
 jobs:
   build-ios-packages:
     runs-on: macos-15
+    outputs:
+      version: ${{ steps.resolve-version.outputs.version }}
     steps:
       - name: Checkout tikmatrix-pro
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,21 +220,49 @@ jobs:
             echo ""
           done
 
+  notify:
+    needs: [build-ios-packages]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout announcement script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      # Public, customer-facing post; only for published iOS script packages when the build succeeded.
+      - name: Announce release to community channels
+        id: community
+        if: ${{ inputs.publish_manifest && needs.build-ios-packages.result == 'success' }}
+        continue-on-error: true
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          KIND: ios-script
+          VERSION: ${{ needs.build-ios-packages.outputs.version }}
+          MIN_HOST_VERSION: ${{ inputs.min_host_version }}
+          NOTES: ${{ inputs.notes }}
+        run: node .github/scripts/community-announce.mjs
+
       - name: Send Telegram notification
-        if: always()
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          VERSION_DIR: ${{ steps.resolve-version.outputs.version }}
+          VERSION_DIR: ${{ needs.build-ios-packages.outputs.version }}
           FILTER: ${{ inputs.packages }}
-          JOB_STATUS: ${{ job.status }}
+          COMMUNITY: ${{ steps.community.outcome }}
+          COMMUNITY_SUMMARY: ${{ steps.community.outputs.summary }}
         run: |
-          if [[ "$JOB_STATUS" == "success" ]]; then ICON="✅"; else ICON="❌"; fi
+          if [[ "${{ needs.build-ios-packages.result }}" == "success" ]]; then ICON="✅"; \
+          elif [[ "${{ needs.build-ios-packages.result }}" == "cancelled" ]]; then ICON="⚠️"; \
+          else ICON="❌"; fi
           RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          MSG=$(printf '%s\n%s\n%s\n%s' \
+          COMMUNITY_LINE="${COMMUNITY:-skipped}${COMMUNITY_SUMMARY:+ (${COMMUNITY_SUMMARY})}"
+          MSG=$(printf '%s\n%s\n%s\n%s\n%s' \
             "${ICON} ${{ github.workflow }}" \
             "Version: ${VERSION_DIR} | Packages: ${FILTER} | Branch: ${{ inputs.branch }}" \
             "Published: ${{ inputs.publish_manifest }}" \
+            "Community post: ${COMMUNITY_LINE}" \
             "Run: ${RUN_URL}")
           curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
             -d "chat_id=${CHAT_ID}" \

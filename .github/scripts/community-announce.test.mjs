@@ -80,6 +80,41 @@ test('formatTelegramHtml and formatDiscordPayload for script and apk updates', (
   assert.equal(dcApk.embeds[0].color, 0x10b981)
 })
 
+test('formatTelegramHtml and formatDiscordPayload for ios-script hot-update', () => {
+  const iosAnn = buildAnnouncement({
+    kind: 'ios-script',
+    version: '3.5.1.r20261214_c31793d',
+    minHostVersion: '3.5.1',
+    notes: '- Fix Instagram Reels caption & two-step share flow\\n- Improve TikTok video picker & contacts prompt handling',
+    date: '2026-12-14',
+    timestamp: '2026-12-14T12:30:00.000Z',
+  })
+  const tgIos = formatTelegramHtml(iosAnn)
+  assert.match(tgIos, /^📱 <b>iPhone automation script update<\/b> · 2026-12-14/)
+  assert.match(tgIos, /macOS \(Beta, Plus\+\) · Requires app version 3\.5\.1 or later/)
+  assert.match(tgIos, /<b>What's new<\/b>\n• Fix Instagram Reels caption &amp; two-step share flow\n• Improve TikTok video picker &amp; contacts prompt handling/)
+  assert.doesNotMatch(tgIos, /r20261214_c31793d/)
+
+  const dcIos = formatDiscordPayload(iosAnn)
+  assert.equal(dcIos.embeds[0].title, '📱 iPhone automation script update · 2026-12-14')
+  assert.equal(dcIos.embeds[0].color, 0x0ea5e9)
+  assert.match(dcIos.embeds[0].description, /macOS \(Beta, Plus\+\) · Requires app version 3\.5\.1 or later/)
+  assert.doesNotMatch(dcIos.embeds[0].description, /r20261214_c31793d/)
+
+  const overrideAnn = buildAnnouncement({
+    kind: 'ios-script',
+    version: '20261214',
+    minHostVersion: 'v3.5.2',
+    notes: 'Maintenance release: no user-visible changes.',
+  })
+  assert.match(overrideAnn.subtitle, /Requires app version 3\.5\.2 or later/)
+
+  assert.throws(
+    () => buildAnnouncement({ kind: 'ios-script', version: 'auto', minHostVersion: '' }),
+    /ios-script VERSION or MIN_HOST_VERSION must include x\.y\.z/,
+  )
+})
+
 test('truncates overly long notes cleanly for Discord embed limits', () => {
   const longNotes = 'A'.repeat(5000)
   const ann = buildAnnouncement({

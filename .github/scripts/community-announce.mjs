@@ -10,8 +10,9 @@
 //
 //   KIND=client  VERSION=3.2.2  APP=All|TikMatrix|TikMatrix Pro|IgMatrix
 //                PLATFORMS=all|windows|macos|linux  GRAY_PERCENTAGE=0-100  NOTES=...
-//   KIND=script  VERSION=3.0.0.<label>  PLATFORMS=...  NOTES=...
-//   KIND=apk     VERSION=0.1.6  NOTES=...
+//   KIND=script      VERSION=3.0.0.<label>  PLATFORMS=...  NOTES=...
+//   KIND=ios-script  VERSION=3.5.1.<label>  MIN_HOST_VERSION=3.5.1  NOTES=...
+//   KIND=apk         VERSION=0.1.6  NOTES=...
 //
 //   BOT_TOKEN                   Telegram bot token (admin of the group)
 //   CHAT_ID                     Telegram chat ID (defaults to @tikmatrix_chat)
@@ -53,6 +54,7 @@ const EMBED_COLORS = {
   client: 0x4f46e5,
   browser: 0x6366f1,
   script: 0x0ea5e9,
+  'ios-script': 0x0ea5e9,
   apk: 0x10b981,
 }
 const MASKMATRIX_SITE = 'https://mask.tikmatrix.com'
@@ -128,6 +130,7 @@ export function buildAnnouncement({
   app: rawApp = 'All',
   platforms = 'all',
   grayPercentage = '0',
+  minHostVersion = '',
   notes = '',
   title: rawTitle = '',
   subtitle: rawSubtitle = '',
@@ -194,6 +197,28 @@ export function buildAnnouncement({
     }
   }
 
+  if (cleanKind === 'ios-script') {
+    const cleanMinHost = String(minHostVersion ?? '').trim().replace(/^v/, '')
+    const hostVer = /^\d+\.\d+\.\d+$/.test(cleanMinHost)
+      ? cleanMinHost
+      : (cleanVersion.match(/^(\d+\.\d+\.\d+)(?:\.|$)/)?.[1] ?? '')
+    if (!hostVer) {
+      throw new Error(`ios-script VERSION or MIN_HOST_VERSION must include x.y.z, got "${rawVersion}"`)
+    }
+    return {
+      kind: 'ios-script',
+      emoji: '📱',
+      title: 'iPhone automation script update',
+      headingSuffix: ` · ${date}`,
+      subtitle: `macOS (Beta, Plus+) · Requires app version ${hostVer} or later`,
+      platformLine: null,
+      notes: cleanNotes,
+      footerText: 'Nothing to install: the macOS app downloads the updated iPhone scripts automatically on its next check or task run.',
+      links: [],
+      timestamp,
+    }
+  }
+
   if (cleanKind === 'browser') {
     if (!/^\d+\.\d+\.\d+/.test(cleanVersion)) {
       throw new Error(`browser VERSION must be x.y.z, got "${cleanVersion}"`)
@@ -239,7 +264,7 @@ export function buildAnnouncement({
     }
   }
 
-  throw new Error(`KIND must be client, browser, script or apk, got "${cleanKind}"`)
+  throw new Error(`KIND must be client, browser, script, ios-script or apk, got "${cleanKind}"`)
 }
 
 export function formatTelegramHtml(announcement) {
@@ -535,6 +560,7 @@ async function main() {
     app: env('APP', 'All'),
     platforms: env('PLATFORMS', 'all'),
     grayPercentage: env('GRAY_PERCENTAGE', '0'),
+    minHostVersion: env('MIN_HOST_VERSION'),
     notes: env('NOTES'),
     title: env('TITLE'),
     subtitle: env('SUBTITLE'),
