@@ -102,26 +102,44 @@ jobs:
           cargo test --workspace --quiet
           node --test harness/probe-server.test.mjs
 
+      - name: Checkout signing actions
+        if: ${{ inputs.mode == 'release' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+          path: _ci_actions
+
+      - name: Setup macOS signing & notarization
+        if: ${{ inputs.mode == 'release' }}
+        uses: ./_ci_actions/.github/actions/setup-macos-signing
+        with:
+          apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          apple_certificate_password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple_signing_identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          apple_api_key: ${{ secrets.APPLE_API_KEY }}
+          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
+          apple_api_key_p8_base64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+
       - name: Build MaskMatrix universal macOS bundle
         if: ${{ inputs.mode == 'release' }}
         working-directory: tikmatrix-browser/apps/desktop
         shell: bash
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            if [ -z "${!v:-}" ]; then
-              unset "$v"
-            fi
-          done
           npx --yes @tauri-apps/cli@^2 build --target universal-apple-darwin
+
+      - name: Verify .app & sign/notarize MaskMatrix DMG
+        if: ${{ inputs.mode == 'release' }}
+        uses: ./_ci_actions/.github/actions/notarize-macos-dmg
+        with:
+          app_path: ./tikmatrix-browser/apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/MaskMatrix.app
+          dmg_dir: ./tikmatrix-browser/apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg
+          apple_signing_identity: ${{ env.APPLE_SIGNING_IDENTITY }}
+          apple_api_key: ${{ env.APPLE_API_KEY }}
+          apple_api_issuer: ${{ env.APPLE_API_ISSUER }}
+          apple_api_key_path: ${{ env.APPLE_API_KEY_PATH }}
 
       - name: Stage macOS installers & checksums
         if: ${{ inputs.mode == 'release' }}
@@ -189,6 +207,15 @@ jobs:
         env:
           API_KEY: ${{ secrets.API_KEY }}
         run: node ./scripts/update-download-url.mjs --platform=mac --app=maskmatrix --app-name=MaskMatrix
+
+      - name: Cleanup macOS signing credentials
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
+          fi
+          rm -f "${APPLE_API_KEY_PATH:-}"
 
       - name: Cleanup private checkout
         if: always()

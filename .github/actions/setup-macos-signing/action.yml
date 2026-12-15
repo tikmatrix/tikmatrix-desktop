@@ -1,0 +1,116 @@
+name: "Setup macOS Code Signing & Notarization"
+description: "Imports Developer ID certificate into an isolated temporary keychain and writes App Store Connect API key for Tauri/notarytool"
+
+inputs:
+  apple_certificate:
+    description: "Base64-encoded Developer ID Application .p12 certificate"
+    required: true
+  apple_certificate_password:
+    description: "Password for the .p12 certificate"
+    required: true
+  apple_signing_identity:
+    description: "Exact codesigning identity, e.g. Developer ID Application: TikMatrix LLC (87V5THL2UW)"
+    required: true
+  apple_api_key:
+    description: "App Store Connect API Key ID"
+    required: true
+  apple_api_issuer:
+    description: "App Store Connect API Issuer ID"
+    required: true
+  apple_api_key_p8_base64:
+    description: "Base64-encoded AuthKey_<KEY_ID>.p8 private key"
+    required: true
+  required:
+    description: "Fail immediately if any signing or notarization input is missing"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate and configure macOS signing keychain & notary API key
+      shell: bash
+      env:
+        INPUT_APPLE_CERTIFICATE: ${{ inputs.apple_certificate }}
+        INPUT_APPLE_CERTIFICATE_PASSWORD: ${{ inputs.apple_certificate_password }}
+        INPUT_APPLE_SIGNING_IDENTITY: ${{ inputs.apple_signing_identity }}
+        INPUT_APPLE_API_KEY: ${{ inputs.apple_api_key }}
+        INPUT_APPLE_API_ISSUER: ${{ inputs.apple_api_issuer }}
+        INPUT_APPLE_API_KEY_P8_BASE64: ${{ inputs.apple_api_key_p8_base64 }}
+        INPUT_REQUIRED: ${{ inputs.required }}
+      run: |
+        set -euo pipefail
+
+        missing=()
+        [ -n "${INPUT_APPLE_CERTIFICATE}" ] || missing+=("APPLE_CERTIFICATE")
+        [ -n "${INPUT_APPLE_CERTIFICATE_PASSWORD}" ] || missing+=("APPLE_CERTIFICATE_PASSWORD")
+        [ -n "${INPUT_APPLE_SIGNING_IDENTITY}" ] || missing+=("APPLE_SIGNING_IDENTITY")
+        [ -n "${INPUT_APPLE_API_KEY}" ] || missing+=("APPLE_API_KEY")
+        [ -n "${INPUT_APPLE_API_ISSUER}" ] || missing+=("APPLE_API_ISSUER")
+        [ -n "${INPUT_APPLE_API_KEY_P8_BASE64}" ] || missing+=("APPLE_API_KEY_P8_BASE64")
+
+        if [ "${#missing[@]}" -gt 0 ]; then
+          msg="Missing macOS signing/notarization secrets: ${missing[*]}"
+          if [ "${INPUT_REQUIRED}" = "true" ]; then
+            echo "::error::${msg}"
+            exit 1
+          fi
+          echo "::warning::${msg}; skipping macOS signing setup."
+          exit 0
+        fi
+
+        CERT_PATH="${RUNNER_TEMP}/apple-dev-id.p12"
+        KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
+        KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+        P8_PATH="${RUNNER_TEMP}/AuthKey_${INPUT_APPLE_API_KEY}.p8"
+
+        printf '%s' "${INPUT_APPLE_CERTIFICATE}" | base64 --decode > "${CERT_PATH}"
+        chmod 600 "${CERT_PATH}"
+
+        # Recreate clean temporary keychain and preserve existing user keychains.
+        security delete-keychain "${KEYCHAIN_PATH}" >/dev/null 2>&1 || true
+        security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+        security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+        security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+
+        EXISTING_KEYCHAINS=()
+        while IFS= read -r line; do
+          kc="$(echo "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
+          [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+        done < <(security list-keychains -d user)
+
+        security list-keychains -d user -s "${KEYCHAIN_PATH}" "${EXISTING_KEYCHAINS[@]}"
+        security default-keychain -s "${KEYCHAIN_PATH}"
+
+        security import "${CERT_PATH}" \
+          -k "${KEYCHAIN_PATH}" \
+          -P "${INPUT_APPLE_CERTIFICATE_PASSWORD}" \
+          -A -t cert -f pkcs12 \
+          -T /usr/bin/codesign \
+          -T /usr/bin/security
+        rm -f "${CERT_PATH}"
+
+        security set-key-partition-list \
+          -S apple-tool:,apple:,codesign: \
+          -s -k "${KEYCHAIN_PASSWORD}" \
+          "${KEYCHAIN_PATH}" >/dev/null
+
+        IDENTITIES="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}")"
+        echo "${IDENTITIES}"
+        if ! echo "${IDENTITIES}" | grep -Fq "${INPUT_APPLE_SIGNING_IDENTITY}"; then
+          echo "::error::Imported keychain does not contain valid identity '${INPUT_APPLE_SIGNING_IDENTITY}'"
+          exit 1
+        fi
+
+        printf '%s' "${INPUT_APPLE_API_KEY_P8_BASE64}" | base64 --decode > "${P8_PATH}"
+        chmod 600 "${P8_PATH}"
+
+        # Export APPLE_SIGNING_IDENTITY and APPLE_API_* (not APPLE_CERTIFICATE)
+        # so Tauri uses this pre-populated keychain rather than creating a second one.
+        {
+          echo "APPLE_SIGNING_IDENTITY=${INPUT_APPLE_SIGNING_IDENTITY}"
+          echo "APPLE_API_KEY=${INPUT_APPLE_API_KEY}"
+          echo "APPLE_API_ISSUER=${INPUT_APPLE_API_ISSUER}"
+          echo "APPLE_API_KEY_PATH=${P8_PATH}"
+          echo "MACOS_SIGNING_KEYCHAIN=${KEYCHAIN_PATH}"
+        } >> "${GITHUB_ENV}"

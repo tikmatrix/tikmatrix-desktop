@@ -1,0 +1,78 @@
+name: "Verify .app & Sign/Notarize macOS DMG"
+description: "Verifies signed & notarized .app bundle, then signs, notarizes, staples, and verifies every .dmg installer"
+
+inputs:
+  app_path:
+    description: "Path to the built .app bundle"
+    required: true
+  dmg_dir:
+    description: "Directory containing .dmg installers"
+    required: true
+  apple_signing_identity:
+    description: "Code signing identity"
+    required: true
+  apple_api_key:
+    description: "App Store Connect API Key ID"
+    required: true
+  apple_api_issuer:
+    description: "App Store Connect API Issuer ID"
+    required: true
+  apple_api_key_path:
+    description: "Path to AuthKey_<KEY_ID>.p8 file"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Verify signed and notarized .app bundle
+      shell: bash
+      env:
+        APP_PATH: ${{ inputs.app_path }}
+      run: |
+        set -euo pipefail
+        if [ ! -d "${APP_PATH}" ]; then
+          echo "::error::.app bundle not found at ${APP_PATH}"
+          exit 1
+        fi
+        codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+        CODESIGN_INFO="$(codesign -dvv "${APP_PATH}" 2>&1)"
+        echo "${CODESIGN_INFO}"
+        echo "${CODESIGN_INFO}" | grep -q "Authority=Developer ID Application:"
+        echo "${CODESIGN_INFO}" | grep -q "flags=0x10000(runtime)"
+        spctl --assess --type execute --verbose=4 "${APP_PATH}"
+        xcrun stapler validate "${APP_PATH}"
+
+    - name: Sign, notarize, and staple .dmg installers
+      shell: bash
+      env:
+        DMG_DIR: ${{ inputs.dmg_dir }}
+        APPLE_SIGNING_IDENTITY: ${{ inputs.apple_signing_identity }}
+        APPLE_API_KEY: ${{ inputs.apple_api_key }}
+        APPLE_API_ISSUER: ${{ inputs.apple_api_issuer }}
+        APPLE_API_KEY_PATH: ${{ inputs.apple_api_key_path }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        DMGS=("${DMG_DIR}"/*.dmg)
+        if [ "${#DMGS[@]}" -eq 0 ]; then
+          echo "::error::No .dmg installers found in ${DMG_DIR}"
+          exit 1
+        fi
+
+        for DMG in "${DMGS[@]}"; do
+          echo "=== Signing ${DMG} ==="
+          codesign --force --sign "${APPLE_SIGNING_IDENTITY}" --timestamp "${DMG}"
+          codesign --verify --strict --verbose=2 "${DMG}"
+
+          echo "=== Submitting ${DMG} for notarization ==="
+          xcrun notarytool submit "${DMG}" \
+            --key "${APPLE_API_KEY_PATH}" \
+            --key-id "${APPLE_API_KEY}" \
+            --issuer "${APPLE_API_ISSUER}" \
+            --wait
+
+          echo "=== Stapling & validating ${DMG} ==="
+          xcrun stapler staple -v "${DMG}"
+          xcrun stapler validate "${DMG}"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "${DMG}"
+        done
