@@ -14,7 +14,7 @@ on:
         default: "main"
         type: string
       packages:
-        description: "Filter: 'all', 'rules', 'scripts', platform ('tk,ig,th,yt'), or package key"
+        description: "Filter: 'all', 'rules', 'scripts', platform ('tk,ig,th,yt,fb'), or package key"
         required: false
         default: "all"
         type: string

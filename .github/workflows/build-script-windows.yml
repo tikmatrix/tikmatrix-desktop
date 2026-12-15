@@ -23,7 +23,7 @@ on:
         default: true
         type: boolean
       modules:
-        description: "Comma-separated modules to build (common,tk,ig,th,yt)"
+        description: "Comma-separated modules to build (common,tk,ig,th,yt,fb)"
         required: false
         default: "all"
         type: string
@@ -105,7 +105,7 @@ jobs:
         run: |
           $req = ($env:RAW_MODULES -replace '\s+', '')
           if ([string]::IsNullOrEmpty($req) -or $req -eq 'all') {
-            $modules = 'common,tk,ig,th,yt'
+            $modules = 'common,tk,ig,th,yt,fb'
           } else {
             $modules = $req
           }
@@ -134,6 +134,7 @@ jobs:
               'ig'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features ig --bin script-ig }
               'th'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features th --bin script-th }
               'yt'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features yt --bin script-yt }
+              'fb'     { cargo build -p script --release --target ${{ matrix.target }} --no-default-features --features fb --bin script-fb }
               default  { Write-Error "Unknown module: $mod"; exit 1 }
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -189,6 +190,7 @@ jobs:
               'ig'     { $r2Slug = 'android-ig'; $binName = 'script-ig.exe' }
               'th'     { $r2Slug = 'android-th'; $binName = 'script-th.exe' }
               'yt'     { $r2Slug = 'android-yt'; $binName = 'script-yt.exe' }
+              'fb'     { $r2Slug = 'android-fb'; $binName = 'script-fb.exe' }
               default  { Write-Error "Unknown module: $mod"; exit 1 }
             }
             $srcBin = "./tikmatrix-pro/target/${{ matrix.target }}/release/$binName"
@@ -243,6 +245,7 @@ jobs:
               'ig'     { $pkgKey = 'android:ig'; $r2Slug = 'android-ig'; $binName = 'script-ig.exe' }
               'th'     { $pkgKey = 'android:th'; $r2Slug = 'android-th'; $binName = 'script-th.exe' }
               'yt'     { $pkgKey = 'android:yt'; $r2Slug = 'android-yt'; $binName = 'script-yt.exe' }
+              'fb'     { $pkgKey = 'android:fb'; $r2Slug = 'android-fb'; $binName = 'script-fb.exe' }
               default  { Write-Error "Unknown module: $mod"; exit 1 }
             }
             $zstFile = "./pkg-upload/$r2Slug/windows/$VERSION_DIR/$binName.zst"

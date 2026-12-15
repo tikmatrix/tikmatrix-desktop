@@ -23,7 +23,7 @@ on:
         default: true
         type: boolean
       modules:
-        description: "Comma-separated modules to build (common,tk,ig,th,yt)"
+        description: "Comma-separated modules to build (common,tk,ig,th,yt,fb)"
         required: false
         default: "all"
         type: string
@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           REQ=$(echo "${RAW_MODULES:-all}" | tr -d '[:space:]')
           if [[ -z "$REQ" || "$REQ" == "all" ]]; then
-            MODULES="common,tk,ig,th,yt"
+            MODULES="common,tk,ig,th,yt,fb"
           else
             MODULES="$REQ"
           fi
@@ -126,6 +126,7 @@ jobs:
               ig) cargo build -p script --release --target aarch64-apple-darwin --no-default-features --features ig --bin script-ig ;;
               th) cargo build -p script --release --target aarch64-apple-darwin --no-default-features --features th --bin script-th ;;
               yt) cargo build -p script --release --target aarch64-apple-darwin --no-default-features --features yt --bin script-yt ;;
+              fb) cargo build -p script --release --target aarch64-apple-darwin --no-default-features --features fb --bin script-fb ;;
               "") ;;
               *) echo "Unknown module: $mod" >&2; exit 1 ;;
             esac
@@ -146,6 +147,7 @@ jobs:
               ig) cargo build -p script --release --target x86_64-apple-darwin --no-default-features --features ig --bin script-ig ;;
               th) cargo build -p script --release --target x86_64-apple-darwin --no-default-features --features th --bin script-th ;;
               yt) cargo build -p script --release --target x86_64-apple-darwin --no-default-features --features yt --bin script-yt ;;
+              fb) cargo build -p script --release --target x86_64-apple-darwin --no-default-features --features fb --bin script-fb ;;
               "") ;;
               *) echo "Unknown module: $mod" >&2; exit 1 ;;
             esac
@@ -217,6 +219,7 @@ jobs:
                 ig) R2_SLUG="android-ig"; BIN_NAME="script-ig" ;;
                 th) R2_SLUG="android-th"; BIN_NAME="script-th" ;;
                 yt) R2_SLUG="android-yt"; BIN_NAME="script-yt" ;;
+                fb) R2_SLUG="android-fb"; BIN_NAME="script-fb" ;;
                 *) echo "Unknown module: $mod" >&2; exit 1 ;;
               esac
               SRC_BIN="./tikmatrix-pro/target/${TARGET}/release/${BIN_NAME}"
@@ -261,6 +264,7 @@ jobs:
                 ig) PKG_KEY="android:ig"; R2_SLUG="android-ig"; BIN_NAME="script-ig" ;;
                 th) PKG_KEY="android:th"; R2_SLUG="android-th"; BIN_NAME="script-th" ;;
                 yt) PKG_KEY="android:yt"; R2_SLUG="android-yt"; BIN_NAME="script-yt" ;;
+                fb) PKG_KEY="android:fb"; R2_SLUG="android-fb"; BIN_NAME="script-fb" ;;
                 *) echo "Unknown module: $mod" >&2; exit 1 ;;
               esac
               ZST_FILE="./pkg-upload/${R2_SLUG}/${HOST_PLATFORM}/${VERSION_DIR}/${BIN_NAME}.zst"
