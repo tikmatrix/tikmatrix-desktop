@@ -10,6 +10,7 @@
 //
 //   KIND=client  VERSION=3.2.2  APP=All|TikMatrix|TikMatrix Pro|IgMatrix
 //                PLATFORMS=all|windows|macos|linux  GRAY_PERCENTAGE=0-100  NOTES=...
+//   KIND=videomagic  VERSION=2.0.0  PLATFORMS=all|windows|macos|linux  GRAY_PERCENTAGE=0-100  NOTES=...
 //   KIND=script      VERSION=3.0.0.<label>  PLATFORMS=...  NOTES=...
 //   KIND=ios-script  VERSION=3.5.1.<label>  MIN_HOST_VERSION=3.5.1  NOTES=...
 //   KIND=apk         VERSION=0.1.6  NOTES=...
@@ -53,11 +54,13 @@ const ALLOWED_DISCORD_HOSTS = new Set([
 const EMBED_COLORS = {
   client: 0x4f46e5,
   browser: 0x6366f1,
+  videomagic: 0x9333ea,
   script: 0x0ea5e9,
   'ios-script': 0x0ea5e9,
   apk: 0x10b981,
 }
 const MASKMATRIX_SITE = 'https://mask.tikmatrix.com'
+const VIDEOMAGIC_SITE = 'https://v.tikmatrix.com'
 
 const env = (k, d = '') => (process.env[k] ?? d).trim()
 
@@ -248,6 +251,35 @@ export function buildAnnouncement({
     }
   }
 
+  if (cleanKind === 'videomagic') {
+    if (!/^\d+\.\d+\.\d+/.test(cleanVersion)) {
+      throw new Error(`videomagic VERSION must be x.y.z, got "${cleanVersion}"`)
+    }
+    const gray = Number(grayPercentage || '0')
+    const title = customTitle || `VideoMagic v${cleanVersion} is out`
+    const subtitle = customSubtitle || 'Batch Video & Photo Deduplication · Windows, macOS & Linux'
+    const rollout = gray >= 100
+      ? 'Available to everyone now: the app offers the update on its next check, or you can download it from the website.'
+      : 'Rolling out gradually over the next few days: the app offers the update when it reaches you. Want it now? Download it from the website.'
+
+    return {
+      kind: 'videomagic',
+      emoji: '🎬',
+      title,
+      headingSuffix: '',
+      subtitle,
+      platformLine: resolvePlatformLine(platforms),
+      notes: cleanNotes,
+      footerText: rollout,
+      links: [
+        { label: 'Website', url: VIDEOMAGIC_SITE },
+        { label: 'Download', url: `${VIDEOMAGIC_SITE}/download` },
+        { label: 'Guide', url: `${VIDEOMAGIC_SITE}/guide/overview` },
+      ],
+      timestamp,
+    }
+  }
+
   if (cleanKind === 'apk') {
     const hasSemver = /^\d+\.\d+\.\d+/.test(cleanVersion)
     return {
@@ -264,7 +296,7 @@ export function buildAnnouncement({
     }
   }
 
-  throw new Error(`KIND must be client, browser, script, ios-script or apk, got "${cleanKind}"`)
+  throw new Error(`KIND must be client, browser, videomagic, script, ios-script or apk, got "${cleanKind}"`)
 }
 
 export function formatTelegramHtml(announcement) {

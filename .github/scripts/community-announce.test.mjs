@@ -360,3 +360,46 @@ test('attaches MP4 video via Telegram sendVideo and Discord multipart payload_js
   assert.equal(payloadJson.embeds[0].color, 0x6366f1)
   assert.ok(dcCall.body.get('files[0]') instanceof Blob)
 })
+
+test('formatTelegramHtml and formatDiscordPayload for VideoMagic release', () => {
+  const ann = buildAnnouncement({
+    kind: 'videomagic',
+    version: '2.0.0',
+    platforms: 'all',
+    grayPercentage: '0',
+    notes: '- Real Device Camera Fingerprint Injection\n- Photo & Carousel Batch Deduplication <v2>',
+    timestamp: '2026-12-16T00:00:00.000Z',
+  })
+
+  const tg = formatTelegramHtml(ann)
+  assert.match(tg, /^🎬 <b>VideoMagic v2\.0\.0 is out<\/b>/)
+  assert.match(tg, /Batch Video &amp; Photo Deduplication · Windows, macOS &amp; Linux/)
+  assert.match(tg, /<b>What's new<\/b>\n• Real Device Camera Fingerprint Injection\n• Photo &amp; Carousel Batch Deduplication &lt;v2&gt;/)
+  assert.match(tg, /Rolling out gradually over the next few days/)
+  assert.match(tg, /Website: https:\/\/v\.tikmatrix\.com/)
+  assert.match(tg, /Download: https:\/\/v\.tikmatrix\.com\/download/)
+  assert.match(tg, /Guide: https:\/\/v\.tikmatrix\.com\/guide\/overview/)
+
+  const discord = formatDiscordPayload(ann)
+  assert.equal(discord.embeds[0].title, '🎬 VideoMagic v2.0.0 is out')
+  assert.equal(discord.embeds[0].color, 0x9333ea)
+  assert.match(discord.embeds[0].description, /\*\*What's new\*\*\n• Real Device Camera Fingerprint Injection\n• Photo & Carousel Batch Deduplication <v2>/)
+  assert.match(discord.embeds[0].description, /\[Download\]\(https:\/\/v\.tikmatrix\.com\/download\)/)
+
+  const fullRollout = buildAnnouncement({
+    kind: 'videomagic',
+    version: '2.0.0',
+    platforms: 'macos',
+    grayPercentage: '100',
+    title: 'VideoMagic 2.0 Major Release',
+    notes: 'Built-in FFmpeg 9.1',
+  })
+  assert.equal(fullRollout.title, 'VideoMagic 2.0 Major Release')
+  assert.equal(fullRollout.platformLine, 'Now available for macOS')
+  assert.match(fullRollout.footerText, /Available to everyone now/)
+
+  assert.throws(
+    () => buildAnnouncement({ kind: 'videomagic', version: 'auto', notes: 'test' }),
+    /videomagic VERSION must be x\.y\.z/,
+  )
+})
