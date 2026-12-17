@@ -60,12 +60,14 @@ runs:
         fi
 
         CERT_PATH="${RUNNER_TEMP}/apple-dev-id.p12"
-        KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
+        KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}.keychain-db"
         KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
         P8_PATH="${RUNNER_TEMP}/AuthKey_${INPUT_APPLE_API_KEY}.p8"
 
         printf '%s' "${INPUT_APPLE_CERTIFICATE}" | base64 --decode > "${CERT_PATH}"
         chmod 600 "${CERT_PATH}"
+
+        ORIGINAL_DEFAULT_KEYCHAIN="$(security default-keychain -d user 2>/dev/null | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//' || true)"
 
         # Recreate clean temporary keychain and preserve existing user keychains.
         security delete-keychain "${KEYCHAIN_PATH}" >/dev/null 2>&1 || true
@@ -76,7 +78,9 @@ runs:
         EXISTING_KEYCHAINS=()
         while IFS= read -r line; do
           kc="$(echo "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
-          [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+          if [ -n "$kc" ] && [ "$kc" != "${KEYCHAIN_PATH}" ]; then
+            EXISTING_KEYCHAINS+=("$kc")
+          fi
         done < <(security list-keychains -d user)
 
         security list-keychains -d user -s "${KEYCHAIN_PATH}" "${EXISTING_KEYCHAINS[@]}"
@@ -113,4 +117,5 @@ runs:
           echo "APPLE_API_ISSUER=${INPUT_APPLE_API_ISSUER}"
           echo "APPLE_API_KEY_PATH=${P8_PATH}"
           echo "MACOS_SIGNING_KEYCHAIN=${KEYCHAIN_PATH}"
+          echo "ORIGINAL_DEFAULT_KEYCHAIN=${ORIGINAL_DEFAULT_KEYCHAIN}"
         } >> "${GITHUB_ENV}"

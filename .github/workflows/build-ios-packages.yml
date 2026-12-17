@@ -43,6 +43,14 @@ on:
         required: false
         default: ""
         type: string
+      macos_runner:
+        description: "macOS runner pool: 'github-hosted' or local 'self-hosted' Mac (labels: self-hosted,macOS,ARM64,local-mac)"
+        required: false
+        default: "github-hosted"
+        type: choice
+        options:
+          - github-hosted
+          - self-hosted
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,7 +61,9 @@ permissions:
 
 jobs:
   build-ios-packages:
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-15"]') }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     outputs:
       version: ${{ steps.resolve-version.outputs.version }}
     steps:
@@ -74,6 +84,7 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
       - name: Cache Rust dependencies
+        if: ${{ inputs.macos_runner != 'self-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -163,6 +174,7 @@ jobs:
           if [[ "${FORCE_TERMINATE}" == "true" ]]; then
             ARGS+=("--force-terminate")
           fi
+          rm -rf ../pkg-upload
           node scripts/build-ios-all.mjs "${ARGS[@]}"
 
           # Stage a clean R2 tree with only final artifacts (never upload manifest-batch.json,

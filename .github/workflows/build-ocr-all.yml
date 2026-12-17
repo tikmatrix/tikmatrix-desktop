@@ -35,6 +35,14 @@ on:
         required: false
         default: true
         type: boolean
+      macos_runner:
+        description: "macOS runner pool: 'github-hosted' or local 'self-hosted' Mac (labels: self-hosted,macOS,ARM64,local-mac)"
+        required: false
+        default: "github-hosted"
+        type: choice
+        options:
+          - github-hosted
+          - self-hosted
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -63,6 +71,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           PLATFORMS: ${{ inputs.platforms }}
+          MACOS_RUNNER: ${{ inputs.macos_runner }}
         run: |
           if [[ "$INPUT_VERSION" == "auto" || -z "$INPUT_VERSION" ]]; then
             VERSION="$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)"
@@ -78,7 +87,11 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
           WINDOWS='{"platform":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc"}'
-          MAC_ARM='{"platform":"mac-arm","os":"macos-15","target":"aarch64-apple-darwin"}'
+          if [[ "$MACOS_RUNNER" == "self-hosted" ]]; then
+            MAC_ARM='{"platform":"mac-arm","os":["self-hosted","macOS","ARM64","local-mac"],"target":"aarch64-apple-darwin"}'
+          else
+            MAC_ARM='{"platform":"mac-arm","os":"macos-15","target":"aarch64-apple-darwin"}'
+          fi
           # ort's prebuilt Linux ONNX Runtime links against glibc 2.38+
           # (__isoc23_strtol), which 22.04 lacks; the sidecar therefore needs
           # glibc 2.38+ on the user's machine too.
@@ -106,6 +119,7 @@ jobs:
     env:
       VERSION: ${{ needs.resolve-version.outputs.version }}
       PLATFORM: ${{ matrix.platform }}
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - name: Checkout tikmatrix-pro private repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,6 +130,7 @@ jobs:
           path: tikmatrix-pro
 
       - name: Cache Rust dependencies
+        if: ${{ !(matrix.platform == 'mac-arm' && inputs.macos_runner == 'self-hosted') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -148,7 +163,7 @@ jobs:
           test -f "$ZIP" || { echo "::error::$ZIP was not produced"; exit 1; }
           MD5=$(cat "${ZIP}.md5")
           [[ "$MD5" =~ ^[0-9a-f]{32}$ ]] || { echo "::error::bad md5 '$MD5'"; exit 1; }
-          mkdir -p upload
+          rm -rf upload && mkdir -p upload
           cp "$ZIP" upload/
           echo "MD5=$MD5" >> "$GITHUB_ENV"
           echo "ocr-${PLATFORM}.zip $(wc -c < "$ZIP") bytes, md5 $MD5"

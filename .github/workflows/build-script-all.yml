@@ -63,6 +63,14 @@ on:
         required: false
         default: true
         type: boolean
+      macos_runner:
+        description: "macOS runner pool: 'github-hosted' or local 'self-hosted' Mac (labels: self-hosted,macOS,ARM64,local-mac)"
+        required: false
+        default: "github-hosted"
+        type: choice
+        options:
+          - github-hosted
+          - self-hosted
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -272,6 +280,7 @@ jobs:
       min_safe_version: ${{ inputs.min_safe_version }}
       force_terminate: ${{ inputs.force_terminate }}
       publish_legacy_monolith: ${{ inputs.publish_legacy_monolith }}
+      macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
   build-script-linux:

@@ -27,6 +27,11 @@ on:
         required: false
         default: "0"
         type: string
+      macos_runner:
+        description: "macOS runner pool ('github-hosted' or 'self-hosted')"
+        required: false
+        default: "github-hosted"
+        type: string
 
 permissions:
   contents: read
@@ -34,7 +39,9 @@ permissions:
 jobs:
   build-tikmatrix-pro:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'tikmatrix.pro' }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-latest"]') }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +72,7 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust Cache
+        if: ${{ inputs.macos_runner != 'self-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -180,6 +188,9 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ] && [ -f "${ORIGINAL_DEFAULT_KEYCHAIN}" ]; then
+            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" >/dev/null 2>&1 || true
+          fi
           if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
             security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
           fi
@@ -187,7 +198,9 @@ jobs:
 
   build-tikmatrix:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'tikmatrix' }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-latest"]') }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,6 +231,7 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust Cache
+        if: ${{ inputs.macos_runner != 'self-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -332,6 +346,9 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ] && [ -f "${ORIGINAL_DEFAULT_KEYCHAIN}" ]; then
+            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" >/dev/null 2>&1 || true
+          fi
           if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
             security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
           fi
@@ -339,7 +356,9 @@ jobs:
 
   build-igmatrix:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'igmatrix' }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-latest"]') }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -370,6 +389,7 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust Cache
+        if: ${{ inputs.macos_runner != 'self-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -484,6 +504,9 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ] && [ -f "${ORIGINAL_DEFAULT_KEYCHAIN}" ]; then
+            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" >/dev/null 2>&1 || true
+          fi
           if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
             security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
           fi

@@ -47,6 +47,11 @@ on:
         required: false
         default: true
         type: boolean
+      macos_runner:
+        description: "macOS runner pool ('github-hosted' or 'self-hosted')"
+        required: false
+        default: "github-hosted"
+        type: string
 
 permissions:
   contents: read
@@ -55,7 +60,9 @@ jobs:
   build-script-macos:
     # ARM runner: cheaper and faster than Intel. macos-14 is retired on
     # 2026-11-02 and its brownouts already fail the job.
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-15"]') }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
 
     steps:
       - name: Checkout tikmatrix-pro private repository
@@ -80,6 +87,7 @@ jobs:
           node-version: "20"
 
       - name: Cache Rust dependencies
+        if: ${{ inputs.macos_runner != 'self-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

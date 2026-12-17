@@ -48,6 +48,14 @@ on:
         required: false
         default: ""
         type: string
+      macos_runner:
+        description: "macOS runner pool: 'github-hosted' or local 'self-hosted' Mac (labels: self-hosted,macOS,ARM64,local-mac)"
+        required: false
+        default: "github-hosted"
+        type: choice
+        options:
+          - github-hosted
+          - self-hosted
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -123,6 +131,7 @@ jobs:
       branch: ${{ inputs.branch }}
       notes: ${{ inputs.notes }}
       gray_percentage: ${{ inputs.gray_percentage }}
+      macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
   build-videomagic-linux:
