@@ -137,11 +137,11 @@ jobs:
               echo "No prior script-* tag found; building all modules"
               SELECTED="$ALL_MODULES"
             else
-              CHANGED=$(git diff --name-only "${LAST_TAG}..HEAD" -- script/ crates/execution-auth/ || true)
+              CHANGED=$(git diff --name-only "${LAST_TAG}..HEAD" -- script/ crates/execution-auth/ desktop-kit || true)
               echo "Diff vs ${LAST_TAG}:"
               echo "${CHANGED:-<none>}"
               if [[ -z "$CHANGED" ]]; then
-                echo "No diff found under script/ or crates/execution-auth/; building all modules"
+                echo "No diff found for script dependencies; building all modules"
                 SELECTED="$ALL_MODULES"
               else
                 NEED_ALL=false
@@ -152,7 +152,7 @@ jobs:
                 HAVE_FB=false
                 while IFS= read -r file; do
                   [[ -z "$file" ]] && continue
-                  if [[ "$file" =~ ^crates/execution-auth/ ]] \
+                  if [[ "$file" == "desktop-kit" ]] || [[ "$file" =~ ^crates/execution-auth/ ]] \
                     || [[ "$file" =~ ^script/Cargo\.(toml|lock)$ ]] \
                     || [[ "$file" =~ ^script/src/(lib|main)\.rs$ ]] \
                     || [[ "$file" =~ ^script/src/common/ ]] \
