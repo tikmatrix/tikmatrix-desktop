@@ -128,6 +128,16 @@ jobs:
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ needs.resolve-version.outputs.sha }}
           path: tikmatrix-pro
+          submodules: true
+
+      - name: Checkout tikmatrix-mcp-core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-mcp-core
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: 686baeb5cd636fbc4bf24def22ec8cc100ded4ab
+          path: tikmatrix-mcp-core
+          persist-credentials: false
 
       - name: Cache Rust dependencies
         if: ${{ !(matrix.platform == 'mac-arm' && inputs.macos_runner == 'self-hosted') }}

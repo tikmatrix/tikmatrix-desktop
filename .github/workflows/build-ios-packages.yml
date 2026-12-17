@@ -74,6 +74,16 @@ jobs:
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
           path: tikmatrix-pro
+          submodules: true
+
+      - name: Checkout tikmatrix-mcp-core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-mcp-core
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: 686baeb5cd636fbc4bf24def22ec8cc100ded4ab
+          path: tikmatrix-mcp-core
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

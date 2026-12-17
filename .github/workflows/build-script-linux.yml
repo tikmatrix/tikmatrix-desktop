@@ -67,6 +67,7 @@ jobs:
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
           path: tikmatrix-pro
+          submodules: true
 
       - name: Checkout tikmatrix-mcp-core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
