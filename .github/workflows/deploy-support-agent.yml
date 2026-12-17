@@ -88,6 +88,19 @@ jobs:
           else
             echo "::warning::Engineering issue credential cannot access tikmatrix/tikmatrix-browser; grant repository access + Issues write scope for MaskMatrix code_fix delivery"
           fi
+          VIDEOMAGIC_REPO_URL=https://api.github.com/repos/tikmatrix/video-magic
+          if videomagic_repo=$(github --fail "$VIDEOMAGIC_REPO_URL" 2>/dev/null) \
+            && jq -e '.private == true and .has_issues == true' <<< "$videomagic_repo" >/dev/null; then
+            vstatus=$(github --output /dev/null --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' --data '{}' "$VIDEOMAGIC_REPO_URL/issues")
+            if [[ "$vstatus" == 422 ]]; then
+              echo 'Engineering issue credential verified for tikmatrix/video-magic'
+            else
+              echo "::warning::Engineering issue credential could not write Issues on tikmatrix/video-magic (HTTP $vstatus); grant Issues write scope on video-magic so VideoMagic code_fix issues succeed"
+            fi
+          else
+            echo "::warning::Engineering issue credential cannot access tikmatrix/video-magic; grant repository access + Issues write scope for VideoMagic code_fix delivery"
+          fi
 
       - name: Install the deploy key
         env:
