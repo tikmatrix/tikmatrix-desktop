@@ -38,6 +38,11 @@ on:
         required: false
         default: ""
         type: string
+      announce_community:
+        description: "Post release announcement to Telegram and Discord (disable for an already announced retry)"
+        required: false
+        default: true
+        type: boolean
       gray_percentage:
         description: "Gray release percentage (0-100), default 0. If the previous release is still below 100%, the new one continues from that percentage when it is higher."
         required: false
@@ -197,7 +202,7 @@ jobs:
       # Public, customer-facing post; only when every build job succeeded.
       - name: Announce release to community channels
         id: community
-        if: ${{ needs.create-tag.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        if: ${{ inputs.announce_community && needs.create-tag.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
         continue-on-error: true
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
