@@ -27,11 +27,11 @@ jobs:
             app: tikmatrix-pro
             target: target
           - repo: video-magic
-            commit: fc4c4f66a5695337085010c111322956e6da85b6
+            commit: 6ffa8e314e7a5d5f22529cc3eaf19f3dcd3765d8
             app: video-magic
             target: target
           - repo: tikmatrix-browser
-            commit: 6c95415801773c0107c1c77a075117c8b511127c
+            commit: a5115831b66a826bd969db2bd87c07bbd273edb6
             app: tikmatrix-browser/apps/desktop
             target: src-tauri/target
     steps:
