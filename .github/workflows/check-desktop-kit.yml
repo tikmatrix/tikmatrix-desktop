@@ -23,15 +23,15 @@ jobs:
       matrix:
         include:
           - repo: tikmatrix-pro
-            commit: 16d191ce762b88b1324e2f525883040634b914c5
+            commit: ee14861b4d529ff46e64fe92865c85d2234df85c
             app: tikmatrix-pro
             target: target
           - repo: video-magic
-            commit: 27a42aa812b2d9ea0802d671a8276530164e0ba7
+            commit: fc4c4f66a5695337085010c111322956e6da85b6
             app: video-magic
             target: target
           - repo: tikmatrix-browser
-            commit: e9ed17ab860f48f3ba6047381c50ce7e3404fdce
+            commit: 6c95415801773c0107c1c77a075117c8b511127c
             app: tikmatrix-browser/apps/desktop
             target: src-tauri/target
     steps:
