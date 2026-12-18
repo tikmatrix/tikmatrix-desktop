@@ -87,7 +87,7 @@ jobs:
           case "${{ matrix.repo }}" in
             tikmatrix-pro) npm run check:i18n > "$RUNNER_TEMP/i18n.log" 2>&1 ;;
             video-magic) node scripts/prepare-ffmpeg.mjs --target=x86_64-pc-windows-msvc > "$RUNNER_TEMP/ffmpeg.log" 2>&1 ;;
-            tikmatrix-browser) npm install --no-save --package-lock=false @tauri-apps/cli@2.11.4 > "$RUNNER_TEMP/cli.log" 2>&1 ;;
+            tikmatrix-browser) npm install --prefix "$RUNNER_TEMP/tools" @tauri-apps/cli@2.11.4 > "$RUNNER_TEMP/cli.log" 2>&1 ;;
           esac
       - name: Compile and verify both Windows bundles with disposable keys
         working-directory: ${{ matrix.app }}
@@ -96,12 +96,25 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $key = Join-Path $env:RUNNER_TEMP 'check.key'
           $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [guid]::NewGuid().ToString()
-          npx --no-install tauri signer generate --ci -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -w $key *> $null
+          $cli = if ('${{ matrix.repo }}' -eq 'tikmatrix-browser') {
+            "$env:RUNNER_TEMP/tools/node_modules/.bin/tauri.cmd"
+          } else {
+            "./node_modules/.bin/tauri.cmd"
+          }
+          & $cli signer generate --ci -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -w $key *> $null
           $env:TAURI_SIGNING_PRIVATE_KEY = $key
           $public = (Get-Content "$key.pub" -Raw).Trim()
           @{plugins=@{updater=@{pubkey=$public}}} | ConvertTo-Json -Depth 5 | Set-Content "$env:RUNNER_TEMP/check.json"
           $env:SCRIPT_PACKAGE_PUBLIC_KEY_HEX = 'a2ac4348ea74b24f0e582440faa5bafeeea282dd666e48ec8a42674ec9af8805'
-          npx --no-install tauri build --ci --target x86_64-pc-windows-msvc --config "$env:RUNNER_TEMP/check.json" *> "$env:RUNNER_TEMP/build.log"
+          $log = "$env:RUNNER_TEMP/build.log"
+          try {
+            & $cli build --ci --target x86_64-pc-windows-msvc --config "$env:RUNNER_TEMP/check.json" *> $log
+          } catch {
+            foreach ($marker in 'beforeBuildCommand','vite','cargo metadata','Compiling','Bundling','NSIS','WiX') {
+              if (Select-String -Path $log -SimpleMatch $marker -Quiet) { Write-Host "Build log mentions $marker" }
+            }
+            throw 'Desktop build failed. Reproduce locally with the pinned sources.'
+          }
           $dir = '${{ matrix.target }}/x86_64-pc-windows-msvc/release/bundle'
           foreach ($ext in 'msi','exe') {
             $format = if ($ext -eq 'msi') { 'msi' } else { 'nsis' }
