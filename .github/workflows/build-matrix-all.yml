@@ -175,6 +175,15 @@ jobs:
       gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
 
+  desktop-retention:
+    needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, create-tag]
+    if: >-
+      always() && github.ref == 'refs/heads/main' && inputs.branch == 'main' &&
+      needs.create-tag.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: ./.github/workflows/desktop-retention.yml
+    secrets: inherit
+
   notify:
     needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, create-tag]
     if: always()

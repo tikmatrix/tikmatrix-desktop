@@ -58,3 +58,20 @@ building any client that imports Desktop Kit. Older client revisions without
 a gitlink can still be checked out. Keep these checkout steps in place if
 only one product reverts. Changes to Pro's kit pin also affect the script
 license dependency, so automatic module selection rebuilds all runners.
+
+## Desktop installer retention
+
+Successful Matrix, VideoMagic and MaskMatrix releases with both workflow and source on main call
+`desktop-retention.yml`. MaskMatrix verification and builds without R2 uploads
+skip cleanup. Each run checks all five brands under `matrix/desktop/` only.
+
+Keep a whole version if any file is less than 30 days old, if the version is
+among the latest five for its brand, or if it appears in the stable or preview
+manifest, platform URLs, official downloads, component URLs or 24-hour activity.
+Unexpected files protect their whole directory. Incomplete telemetry or a changed
+deletion plan stops cleanup. The oldest eligible releases go first, up to 500
+objects per run. Further releases process any backlog.
+
+Run `node .github/scripts/desktop-retention.mjs` for a read-only preview with
+the environment variables from the cleanup job and AWS CLI installed.
+Only `--apply` enables deletion. A cleanup error emits a workflow warning.

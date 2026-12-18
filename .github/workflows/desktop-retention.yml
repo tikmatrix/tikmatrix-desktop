@@ -1,0 +1,43 @@
+name: Desktop installer retention
+on:
+  workflow_call:
+    secrets:
+      MCP_READONLY_BEARER_TOKEN:
+        required: true
+      R2_ACCOUNT_ID_NIO:
+        required: true
+      R2_ACCESS_KEY_ID_NIO:
+        required: true
+      R2_SECRET_ACCESS_KEY_NIO:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installer-retention
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: node --test .github/scripts/desktop-retention.test.mjs
+      - name: Remove expired desktop releases
+        id: prune
+        continue-on-error: true
+        env:
+          MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: node .github/scripts/desktop-retention.mjs --apply
+      - if: steps.prune.outcome == 'failure'
+        run: echo "::warning::Desktop cleanup failed. Check retention logs before retrying."
