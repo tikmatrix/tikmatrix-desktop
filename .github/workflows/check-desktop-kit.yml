@@ -1,0 +1,111 @@
+name: Desktop Kit compatibility
+on:
+  push:
+    branches: [codex/desktop-kit-integration]
+    paths: [.github/workflows/check-desktop-kit.yml]
+  workflow_dispatch:
+    inputs:
+      kit_candidate:
+        description: Optional full Desktop Kit commit to test instead of each pinned submodule
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.repository == 'tikmatrix/tikmatrix-desktop'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repo: tikmatrix-pro
+            commit: 8dc9e89625e4b5b689f5b53a3e1eeae5fd6e6254
+            app: tikmatrix-pro
+            target: target
+          - repo: video-magic
+            commit: 070325c933a819c8609816a58391eed2cb92a771
+            app: video-magic
+            target: target
+          - repo: tikmatrix-browser
+            commit: 4a6034ccbbfb8efe507cab6198d7083d6fd2ba2c
+            app: tikmatrix-browser/apps/desktop
+            target: src-tauri/target
+    steps:
+      - name: Fetch consumer and pinned private submodule
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/${{ matrix.repo }}
+          ref: ${{ matrix.commit }}
+          path: ${{ matrix.repo }}
+          submodules: true
+          token: ${{ secrets.REPO_TOKEN }}
+          persist-credentials: false
+      - name: Verify gitlink
+        working-directory: ${{ matrix.app }}
+        env:
+          CANDIDATE: ${{ inputs.kit_candidate }}
+        run: |
+          if ($env:CANDIDATE -and $env:CANDIDATE -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected full commit SHA' }
+          $pin = git rev-parse HEAD:./desktop-kit
+          $actual = git -C desktop-kit rev-parse HEAD
+          if (!$pin -or $actual -ne $pin -or !(Test-Path desktop-kit/Cargo.toml)) { throw 'Kit pin mismatch' }
+          Write-Host "Desktop Kit pin $pin"
+      - name: Check out optional candidate
+        if: inputs.kit_candidate != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/tikmatrix-desktop-kit
+          ref: ${{ inputs.kit_candidate }}
+          path: ${{ matrix.app }}/desktop-kit
+          token: ${{ secrets.REPO_TOKEN }}
+          persist-credentials: false
+      - name: Fetch MCP Core
+        if: matrix.repo != 'video-magic'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/tikmatrix-mcp-core
+          ref: 686baeb5cd636fbc4bf24def22ec8cc100ded4ab
+          path: tikmatrix-mcp-core
+          token: ${{ secrets.REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      # Public logs must not contain private source excerpts. No cache or artifact uploads.
+      - name: Prepare desktop dependencies
+        working-directory: ${{ matrix.app }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup default stable
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm.log" 2>&1
+          case "${{ matrix.repo }}" in
+            tikmatrix-pro) npm run check:i18n > "$RUNNER_TEMP/i18n.log" 2>&1 ;;
+            video-magic) node scripts/prepare-ffmpeg.mjs --target=x86_64-pc-windows-msvc > "$RUNNER_TEMP/ffmpeg.log" 2>&1 ;;
+            tikmatrix-browser) npm install --no-save --package-lock=false @tauri-apps/cli@2.11.4 > "$RUNNER_TEMP/cli.log" 2>&1 ;;
+          esac
+      - name: Compile and verify both Windows bundles with disposable keys
+        working-directory: ${{ matrix.app }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $key = Join-Path $env:RUNNER_TEMP 'check.key'
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [guid]::NewGuid().ToString()
+          npx --no-install tauri signer generate --ci -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -w $key *> $null
+          $env:TAURI_SIGNING_PRIVATE_KEY = $key
+          $public = (Get-Content "$key.pub" -Raw).Trim()
+          @{plugins=@{updater=@{pubkey=$public}}} | ConvertTo-Json -Depth 5 | Set-Content "$env:RUNNER_TEMP/check.json"
+          $env:SCRIPT_PACKAGE_PUBLIC_KEY_HEX = 'a2ac4348ea74b24f0e582440faa5bafeeea282dd666e48ec8a42674ec9af8805'
+          npx --no-install tauri build --ci --target x86_64-pc-windows-msvc --config "$env:RUNNER_TEMP/check.json" *> "$env:RUNNER_TEMP/build.log"
+          $dir = '${{ matrix.target }}/x86_64-pc-windows-msvc/release/bundle'
+          foreach ($ext in 'msi','exe') {
+            $format = if ($ext -eq 'msi') { 'msi' } else { 'nsis' }
+            $files = Get-ChildItem "$dir/$format" -File -Filter "*.$ext"
+            if (!$files -or !(Get-ChildItem "$dir/$format" -Filter '*.sig')) { throw "Incomplete $format bundle" }
+            Write-Host "$format bundle and signature present"
+          }
