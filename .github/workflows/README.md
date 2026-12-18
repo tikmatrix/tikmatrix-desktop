@@ -27,3 +27,34 @@ name.
 
 Artifacts published before 2026-09-04 sit flat at the bucket root and were not migrated.
 Their stored URLs still point there and keep working; only new releases use the layout above.
+
+## Desktop Kit compatibility
+
+[check-desktop-kit.yml](check-desktop-kit.yml) is a standalone Windows build
+check. It reads the three pinned client commits and their private submodules
+using the same REPO_TOKEN as the platform builders. Pro and MaskMatrix also
+need read access to MCP Core. The workflow generates temporary updater keys
+and checks for MSI and NSIS installers and signature files. No installer,
+cache or private build log is uploaded. It does not change release records.
+
+When updating the baseline, use reviewed full client commits available in
+the private repositories. Update the MCP pin when needed. The push check
+runs for edits to this workflow on codex/desktop-kit-integration. After the
+workflow reaches the default branch, use Actions → Desktop Kit compatibility
+→ Run workflow. Leave kit_candidate empty to exercise the gitlinks. Enter a
+reviewed full Desktop Kit commit to try it against all three baseline clients
+without changing their gitlinks. Only use trusted code, including dependencies.
+
+For an adoption, verify both the kit test suite and the compatibility run.
+If an adapter also changed, advance that app's baseline commit and rerun with
+no override. Record the run URL and tested commits in the review. Failure of
+one matrix job leaves the other two running. For a failed build, reproduce
+in a private checkout with Node 24, stable MSVC and the same pins. Install
+the MaskMatrix CLI outside its app dependency tree. Use the kit integration
+guide for per-application tests and rollback.
+
+For the initial rollout, land the submodule-aware builder changes before
+building any client that imports Desktop Kit. Older client revisions without
+a gitlink can still be checked out. Keep these checkout steps in place if
+only one product reverts. Changes to Pro's kit pin also affect the script
+license dependency, so automatic module selection rebuilds all runners.
