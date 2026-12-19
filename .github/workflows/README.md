@@ -94,7 +94,7 @@ Successful published `main` runs of `build-script-all.yml` call
   referenced by `libs_v2`.
 - Modular packages (`script/pkg/<slug>/<platform>/<version>/*`): keep every
   active key, every `active_version`, `min_safe_version`, and `releases`
-  history version, plus the newest three Android package versions.
+  history version, plus the newest three Android and newest two iOS package versions.
 
 Both scripts default to dry-run preview (`node .github/scripts/<name>.mjs`);
 only `--apply` enables deletion. A cleanup error emits a workflow warning.

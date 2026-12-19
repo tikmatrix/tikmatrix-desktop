@@ -13,6 +13,7 @@ const targets = new Set([
 const pkgPlatforms = new Set(['windows', 'mac-arm', 'mac-intel', 'linux', 'generic'])
 const maxDeletePerRun = 500
 const keepRecentAndroidPkgVersions = 3
+const keepRecentIosPkgVersions = 2
 
 function extractKey(raw) {
   const url = new URL(raw)
@@ -37,6 +38,7 @@ export function plan(objects, libs, pkgState) {
   // Unrecognized keys (such as script/_ci_preflight/*) are never grouped or deleted.
   const groups = new Map()
   const androidPkgLatest = new Map()
+  const iosPkgLatest = new Map()
 
   for (const obj of objects) {
     const parts = obj.Key.split('/')
@@ -53,6 +55,8 @@ export function plan(objects, libs, pkgState) {
       groups.set(dir, group)
       if (slug.startsWith('android-')) {
         androidPkgLatest.set(ver, Math.max(androidPkgLatest.get(ver) ?? 0, modified))
+      } else if (slug.startsWith('ios-')) {
+        iosPkgLatest.set(ver, Math.max(iosPkgLatest.get(ver) ?? 0, modified))
       }
       continue
     }
@@ -98,11 +102,16 @@ export function plan(objects, libs, pkgState) {
     if (rel.version) keepPkgVersions.add(rel.version)
   }
 
-  // Keep the newest Android modular package versions for immediate rollback / in-progress publishing.
+  // Keep the newest Android and iOS modular package versions for rollback / in-progress publishing.
   const recentAndroid = [...androidPkgLatest.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, keepRecentAndroidPkgVersions)
   for (const [ver] of recentAndroid) keepPkgVersions.add(ver)
+
+  const recentIos = [...iosPkgLatest.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, keepRecentIosPkgVersions)
+  for (const [ver] of recentIos) keepPkgVersions.add(ver)
 
   const unused = [...groups.values()].filter(g => {
     if (g.kind === 'pkg' && keepPkgVersions.has(g.ver)) return false

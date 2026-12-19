@@ -213,7 +213,7 @@ async function scan() {
     listAll(apkPrefix),
     listAll(ocrPrefix),
     query('version_rollout_query'),
-    query('download_urls_manage', { action: 'list' }),
+    query('download_urls_query', { limit: 1000 }),
     query('libs_query')
   ])
   const groups = [

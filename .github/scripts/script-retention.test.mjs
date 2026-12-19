@@ -17,6 +17,7 @@ function fixture() {
     { Key: 'script/pkg/android-tk/linux/v-rel/script-tk.zst', LastModified: '2026-12-02T00:00:00Z', Size: 5 },
     { Key: 'script/pkg/android-tk/linux/v-unused/script-tk.zst', LastModified: '2026-12-03T00:00:00Z', Size: 5 },
     { Key: 'script/pkg/ios-rules-tk/generic/v-ios-active/rules.json', LastModified: '2026-12-16T00:00:00Z', Size: 2 },
+    { Key: 'script/pkg/ios-rules-tk/generic/v-ios-prev/rules.json', LastModified: '2026-12-15T00:00:00Z', Size: 2 },
     { Key: 'script/pkg/ios-rules-tk/generic/v-ios-unused/rules.json', LastModified: '2026-12-04T00:00:00Z', Size: 2 }
   ]
   const libs = {
@@ -46,7 +47,7 @@ function fixture() {
   return [objects, libs, pkgState]
 }
 
-test('protects libs_v2, active/min_safe/releases packages, newest 3 android versions, and ignores _ci_preflight', () => {
+test('protects libs_v2, active/min_safe/releases packages, newest 3 android and 2 ios versions, and ignores _ci_preflight', () => {
   const dirs = plan(...fixture()).map(g => g.dir)
   assert.deepEqual(dirs, [
     'script/pkg/android-tk/linux/v-unused',
