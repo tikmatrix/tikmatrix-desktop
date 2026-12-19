@@ -1,14 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { plan, clean } from './desktop-retention.mjs'
+import { plan, planAssets, listAll, clean } from './desktop-retention.mjs'
 
 const apps = ['tikmatrix', 'igmatrix', 'tikmatrix.pro', 'videomagic', 'maskmatrix']
 const base = 'https://api.tikmatrix.com/front-api/release/'
 const key = (app, n) => 'desktop/' + app + '/1.0.' + n + '/Installer.msi'
 
 function fixture() {
+  const nowIso = new Date().toISOString()
   const objects = apps.flatMap(app => Array.from({ length: 12 }, (_, n) => ({
-    Key: key(app, n), LastModified: '2020-01-01', Size: 1
+    Key: key(app, n), LastModified: nowIso, Size: 1
   })))
   const rollout = {
     nodes: ['us', 'dublin', 'sgp'], failedNodes: [], truncatedNodes: [],
@@ -25,19 +26,21 @@ function fixture() {
   return [objects, rollout, { items, total: items.length }, libs]
 }
 
-test('protects channels, mixed platform URLs, activity, libs and newest five numerically', () => {
+test('immediately prunes unused versions without 30-day wait while protecting channels, URLs, activity, libs and newest five', () => {
   const dirs = plan(...fixture()).map(g => g.dir)
   assert.deepEqual(dirs, apps.flatMap(app => [0, 6].map(n => 'desktop/' + app + '/1.0.' + n)))
 })
 
-test('scope excludes unrelated keys, unknown files and whole recently updated versions', () => {
+test('scope excludes unrelated keys and protects whole directories containing unexpected files even when files are fresh', () => {
   const args = fixture()
   for (const Key of ['support/a.msi', 'script/pkg/a.exe', 'desktop/other/1.0.0/a.zip',
     'desktop/tikmatrix/1.0.0/unknown.txt', key('tikmatrix', 6) + '.sig']) {
-    args[0].push({ Key, LastModified: Key.endsWith('.sig') ? new Date().toISOString() : '2020-01-01' })
+    args[0].push({ Key, LastModified: new Date().toISOString(), Size: 1 })
   }
-  assert.equal(plan(...args).length, 8)
-  assert(!plan(...args).some(g => g.app === 'tikmatrix'))
+  const dirs = plan(...args).map(g => g.dir)
+  assert(!dirs.includes('desktop/tikmatrix/1.0.0'))
+  assert(dirs.includes('desktop/tikmatrix/1.0.6'))
+  assert.equal(dirs.length, 9)
 })
 
 test('fails closed on incomplete inputs', () => {
@@ -51,6 +54,48 @@ test('fails closed on incomplete inputs', () => {
     mutate(args)
     assert.throws(() => plan(...args))
   }
+})
+
+test('planAssets prunes unused apk and ocr versions while protecting active and newest', () => {
+  const apkObjects = [
+    { Key: 'apk/v1/com.github.tikmatrix.apk', LastModified: '2026-10-01T00:00:00Z', Size: 1 },
+    { Key: 'apk/v1/com.github.tikmatrix.test.apk', LastModified: '2026-10-01T00:00:00Z', Size: 1 },
+    { Key: 'apk/v2/com.github.tikmatrix.apk', LastModified: '2026-11-01T00:00:00Z', Size: 1 },
+    { Key: 'apk/v2/com.github.tikmatrix.test.apk', LastModified: '2026-11-01T00:00:00Z', Size: 1 },
+    { Key: 'apk/v3/com.github.tikmatrix.apk', LastModified: '2026-12-01T00:00:00Z', Size: 1 },
+    { Key: 'apk/v3/com.github.tikmatrix.test.apk', LastModified: '2026-12-01T00:00:00Z', Size: 1 },
+    { Key: 'apk/v0/unexpected.bin', LastModified: '2026-09-01T00:00:00Z', Size: 1 }
+  ]
+  const ocrObjects = [
+    { Key: 'ocr/windows/o1/ocr-windows.zip', LastModified: '2026-10-01T00:00:00Z', Size: 1 },
+    { Key: 'ocr/windows/o2/ocr-windows.zip', LastModified: '2026-11-01T00:00:00Z', Size: 1 },
+    { Key: 'ocr/windows/o3/ocr-windows.zip', LastModified: '2026-12-01T00:00:00Z', Size: 1 },
+    { Key: 'ocr/linux/l1/ocr-linux.zip', LastModified: '2026-12-01T00:00:00Z', Size: 1 }
+  ]
+  const libs = {
+    items: [
+      { downloadUrl: base + 'apk/v2/com.github.tikmatrix.apk' },
+      { downloadUrl: base + 'apk/v2/com.github.tikmatrix.test.apk' },
+      { downloadUrl: base + 'ocr/windows/o2/ocr-windows.zip' },
+      { downloadUrl: base + 'ocr/linux/l1/ocr-linux.zip' }
+    ],
+    total: 4
+  }
+  const dirs = planAssets(apkObjects, ocrObjects, libs).map(g => g.dir).sort()
+  assert.deepEqual(dirs, ['apk/v1', 'ocr/windows/o1'])
+})
+
+test('listAll paginates through truncated responses and handles empty Contents', () => {
+  const calls = []
+  const storage = (cmd, ...args) => {
+    calls.push(args)
+    if (args.includes('tok1')) return { Contents: [{ Key: 'desktop/b' }], IsTruncated: false }
+    if (args.includes('empty/')) return { IsTruncated: false }
+    return { Contents: [{ Key: 'desktop/a' }], IsTruncated: true, NextContinuationToken: 'tok1' }
+  }
+  assert.deepEqual(listAll('desktop/', storage).map(x => x.Key), ['desktop/a', 'desktop/b'])
+  assert.deepEqual(listAll('empty/', storage), [])
+  assert.equal(calls.length, 3)
 })
 
 test('dry run and changed inventory never write, partial deletion fails', async () => {
@@ -67,10 +112,13 @@ test('dry run and changed inventory never write, partial deletion fails', async 
 
 test('oldest first, at most 500 objects and no split releases', () => {
   const args = fixture()
+  for (const obj of args[0]) obj.LastModified = '2026-01-01T00:00:00Z'
   for (let i = 0; i < 498; i++) {
     args[0].push({ ...args[0][0], Key: key('tikmatrix', 0) + i + '.zip' })
   }
-  args[0].push({ ...args[0][0], Key: key('tikmatrix', 6) + '.sig' })
+  const extraSig = key('tikmatrix', 6) + '.sig'
+  args[0].push({ Key: extraSig, LastModified: '2026-02-01T00:00:00Z', Size: 1 })
+  args[0].find(x => x.Key === key('tikmatrix', 6)).LastModified = '2026-02-01T00:00:00Z'
   const groups = plan(...args)
   assert.equal(groups.flatMap(g => g.files).length, 500)
   assert(!groups.some(g => g.dir === 'desktop/tikmatrix/1.0.6'))
@@ -86,7 +134,7 @@ test('checks the exact deleted keys and reads back inventory', async () => {
     }
     assert.equal(cmd, 'list-objects-v2')
     assert.equal(value, 'desktop/')
-    return { Contents: [] }
+    return { Contents: [], IsTruncated: false }
   }
   await clean(true, () => groups, storage)
 })

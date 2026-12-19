@@ -59,19 +59,42 @@ a gitlink can still be checked out. Keep these checkout steps in place if
 only one product reverts. Changes to Pro's kit pin also affect the script
 license dependency, so automatic module selection rebuilds all runners.
 
-## Desktop installer retention
+## R2 artifact retention
 
-Successful Matrix, VideoMagic and MaskMatrix releases with both workflow and source on main call
-`desktop-retention.yml`. MaskMatrix verification and builds without R2 uploads
-skip cleanup. Each run checks all five brands under `matrix/desktop/` only.
+No 30-day waiting window is enforced: unused release versions are eligible for
+immediate cleanup after a successful release from `main`. Both retention
+workflows can also be run manually (`workflow_dispatch`, defaulting to dry run).
 
-Keep a whole version if any file is less than 30 days old, if the version is
-among the latest five for its brand, or if it appears in the stable or preview
-manifest, platform URLs, official downloads, component URLs or 24-hour activity.
-Unexpected files protect their whole directory. Incomplete telemetry or a changed
-deletion plan stops cleanup. The oldest eligible releases go first, up to 500
-objects per run. Further releases process any backlog.
+### Public bucket (`matrix`) — `desktop-retention.yml`
 
-Run `node .github/scripts/desktop-retention.mjs` for a read-only preview with
-the environment variables from the cleanup job and AWS CLI installed.
-Only `--apply` enables deletion. A cleanup error emits a workflow warning.
+Successful Matrix, VideoMagic, MaskMatrix, APK and OCR releases with both
+workflow and source on `main` call `desktop-retention.yml`. Verification builds
+without R2/manifest publishing skip cleanup. Each run checks `desktop/`, `apk/`,
+and `ocr/` under `matrix`:
+
+- `desktop/<app>/<version>/`: keep the latest five versions per brand and any
+  version referenced by the stable or preview manifest, platform URLs,
+  official downloads, component URLs or 24-hour activity.
+- `apk/<version>/`: keep any version referenced by `libs_v2` and the newest
+  directory.
+- `ocr/<platform>/<version>/`: keep any version referenced by `libs_v2` and the
+  newest archive per platform.
+
+Unexpected files protect their whole version directory. Incomplete telemetry or
+a changed deletion plan stops cleanup. The oldest eligible versions go first, up
+to 500 objects per run.
+
+### Private bucket (`matrix-script-private`) — `script-retention.yml`
+
+Successful published `main` runs of `build-script-all.yml` call
+`script-retention.yml`, which checks only recognized paths under `script/`
+(excluding `script/_ci_preflight/` and unexpected files):
+
+- Monolith builds (`script/<target>/<version>/script[.exe]`): keep every key
+  referenced by `libs_v2`.
+- Modular packages (`script/pkg/<slug>/<platform>/<version>/*`): keep every
+  active key, every `active_version`, `min_safe_version`, and `releases`
+  history version, plus the newest three Android package versions.
+
+Both scripts default to dry-run preview (`node .github/scripts/<name>.mjs`);
+only `--apply` enables deletion. A cleanup error emits a workflow warning.

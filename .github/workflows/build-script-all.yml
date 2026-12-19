@@ -318,6 +318,16 @@ jobs:
           source-dir: r2-preflight
           destination-dir: script/_ci_preflight/${{ github.run_id }}
 
+  script-retention:
+    needs: [create-tag, build-script-windows, build-script-macos, build-script-linux]
+    if: >-
+      always() && github.ref == 'refs/heads/main' && inputs.branch == 'main' &&
+      !inputs.preflight_only && inputs.publish_manifest &&
+      needs.create-tag.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: ./.github/workflows/script-retention.yml
+    secrets: inherit
+
   notify:
     needs: [create-tag, build-script-windows, build-script-macos, build-script-linux]
     if: always() && !inputs.preflight_only

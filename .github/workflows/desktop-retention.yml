@@ -1,5 +1,12 @@
-name: Desktop installer retention
+name: Desktop and asset retention
 on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Delete unused R2 objects (disable for read-only dry run)"
+        required: false
+        default: false
+        type: boolean
   workflow_call:
     secrets:
       MCP_READONLY_BEARER_TOKEN:
@@ -29,7 +36,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
       - run: node --test .github/scripts/desktop-retention.test.mjs
-      - name: Remove expired desktop releases
+      - name: Remove unused desktop, APK and OCR releases
         id: prune
         continue-on-error: true
         env:
@@ -38,6 +45,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
           AWS_EC2_METADATA_DISABLED: 'true'
-        run: node .github/scripts/desktop-retention.mjs --apply
+          APPLY_FLAG: ${{ (github.event_name == 'workflow_call' || inputs.apply) && '--apply' || '' }}
+        run: node .github/scripts/desktop-retention.mjs $APPLY_FLAG
       - if: steps.prune.outcome == 'failure'
-        run: echo "::warning::Desktop cleanup failed. Check retention logs before retrying."
+        run: echo "::warning::Matrix R2 cleanup failed. Check retention logs before retrying."

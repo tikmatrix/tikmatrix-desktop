@@ -1,0 +1,51 @@
+name: Private script retention
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Delete unused private script objects (disable for read-only dry run)"
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    secrets:
+      MCP_READONLY_BEARER_TOKEN:
+        required: true
+      R2_ACCOUNT_ID_NIO:
+        required: true
+      R2_ACCESS_KEY_ID_NIO:
+        required: true
+      R2_SECRET_ACCESS_KEY_NIO:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-script-retention
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: node --test .github/scripts/script-retention.test.mjs
+      - name: Remove unused private script builds and packages
+        id: prune
+        continue-on-error: true
+        env:
+          MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          AWS_EC2_METADATA_DISABLED: 'true'
+          APPLY_FLAG: ${{ (github.event_name == 'workflow_call' || inputs.apply) && '--apply' || '' }}
+        run: node .github/scripts/script-retention.mjs $APPLY_FLAG
+      - if: steps.prune.outcome == 'failure'
+        run: echo "::warning::Private script cleanup failed. Check retention logs before retrying."

@@ -161,6 +161,14 @@ jobs:
           update_lib "test-apk" "com.github.tikmatrix.test.apk"
 
           echo "Updated apk/test-apk library versions to ${VERSION_DIR}"
+  desktop-retention:
+    needs: [build-apk]
+    if: >-
+      always() && github.ref == 'refs/heads/main' && inputs.branch == 'main' &&
+      needs.build-apk.result == 'success'
+    uses: ./.github/workflows/desktop-retention.yml
+    secrets: inherit
+
   notify:
     needs: [build-apk]
     if: always() && github.event_name == 'workflow_dispatch'
