@@ -259,6 +259,8 @@ jobs:
         continue-on-error: true
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHANGELOG_TOKEN: ${{ secrets.API_KEY }}
+          CHANGELOG_MODULES: ${{ inputs.packages }}
           DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           KIND: ios-script
           VERSION: ${{ needs.build-ios-packages.outputs.version }}

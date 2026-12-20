@@ -345,6 +345,10 @@ jobs:
         continue-on-error: true
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHANGELOG_TOKEN: ${{ secrets.API_KEY }}
+          LEGACY_MONOLITH: ${{ inputs.publish_legacy_monolith }}
+          CHANGELOG_MODULES: ${{ needs.create-tag.outputs.modules }}
+          MIN_HOST_VERSION: ${{ inputs.min_host_version }}
           DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           KIND: script
           VERSION: ${{ needs.create-tag.outputs.version }}

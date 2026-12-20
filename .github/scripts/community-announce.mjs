@@ -15,6 +15,8 @@
 //   KIND=ios-script  VERSION=3.5.1.<label>  MIN_HOST_VERSION=3.5.1  NOTES=...
 //   KIND=apk         VERSION=0.1.6  NOTES=...
 //
+//   CHANGELOG_TOKEN             CI credential for the release archive
+//   CHANGELOG_ONLY=1            Retry only the web write (PUBLISHED_AT in ISO UTC)
 //   BOT_TOKEN                   Telegram bot token (admin of the group)
 //   CHAT_ID                     Telegram chat ID (defaults to @tikmatrix_chat)
 //   DISCORD_RELEASE_WEBHOOK_URL Optional Discord incoming webhook URL (skipped if unset)
@@ -23,6 +25,7 @@
 //
 // Zero dependencies; needs Node 18+ for fetch and AbortSignal.timeout.
 
+import { releaseRecord, publishRecord } from './changelog.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -134,6 +137,7 @@ export function buildAnnouncement({
   platforms = 'all',
   grayPercentage = '0',
   minHostVersion = '',
+  legacy = true,
   notes = '',
   title: rawTitle = '',
   subtitle: rawSubtitle = '',
@@ -186,12 +190,16 @@ export function buildAnnouncement({
     if (!m) {
       throw new Error(`script VERSION must look like x.y.z.<label>, got "${rawVersion}"`)
     }
+    const host = minHostVersion.replace(/^v/, '') || m[1]
+    const compatibility = legacy && host !== m[1]
+      ? `Desktop compatibility: v${m[1]}+ (legacy), v${host}+ (modular)`
+      : `Requires app version ${host} or later`
     return {
       kind: 'script',
       emoji: '🔧',
       title: 'Automation script update',
       headingSuffix: ` · ${date}`,
-      subtitle: `Requires app version ${m[1]} or later`,
+      subtitle: compatibility,
       platformLine: resolvePlatformLine(platforms),
       notes: cleanNotes,
       footerText: 'Nothing to install: the app downloads the new scripts by itself, at startup or in the background while it is idle.',
@@ -586,7 +594,7 @@ function writeGitHubOutputs(statuses, summary) {
 }
 
 async function main() {
-  const announcement = buildAnnouncement({
+  const input = {
     kind: env('KIND'),
     version: env('VERSION'),
     app: env('APP', 'All'),
@@ -596,8 +604,32 @@ async function main() {
     notes: env('NOTES'),
     title: env('TITLE'),
     subtitle: env('SUBTITLE'),
-  })
+    modules: env('CHANGELOG_MODULES'),
+    legacy: env('LEGACY_MONOLITH') === 'true',
+  }
+  const announcement = buildAnnouncement(input)
+  const token = env('CHANGELOG_TOKEN')
+  const webOnly = env('CHANGELOG_ONLY') === '1'
+  if (webOnly && !token && !env('DRY_RUN')) throw new Error('CHANGELOG_TOKEN required for web-only publication')
+  const eligible = ['client', 'script', 'ios-script', 'apk'].includes(input.kind)
+  if (webOnly && !eligible) throw new Error('Unsupported web-only component')
+  let webError
+  if (eligible && (token || env('DRY_RUN'))) {
+    try {
+      const record = releaseRecord(input, webOnly ? env('PUBLISHED_AT', announcement.timestamp) : announcement.timestamp)
+      if (env('DRY_RUN')) console.log('Changelog preview', JSON.stringify(record))
+      else await publishRecord(record, token)
+      announcement.links.push({ label: 'Release notes', url: SITE + '/changelog/' + record.kind + '/' + record.slug })
+    } catch (error) {
+      webError = error
+      console.error('::warning::Changelog unavailable, continuing without a link')
+    }
+  }
 
+  if (webOnly) {
+    if (webError) throw webError
+    return
+  }
   const telegramText = formatTelegramHtml(announcement)
   const discordPayload = formatDiscordPayload(announcement)
   const videoUrl = env('VIDEO_URL')
@@ -625,6 +657,7 @@ async function main() {
     timeoutMs,
   })
 
+  if (eligible && token) result.summary += ', web:' + (webError ? 'failed' : 'sent')
   writeGitHubOutputs(result.statuses, result.summary)
 
   if (result.statuses.telegram === 'sent') {
@@ -641,7 +674,8 @@ async function main() {
 
   console.log(`Channel summary: ${result.summary}`)
 
-  if (!result.ok) {
+  if (webError) result.errors.push(webError.message)
+  if (!result.ok || webError) {
     throw new Error(result.errors.join(' | '))
   }
 }

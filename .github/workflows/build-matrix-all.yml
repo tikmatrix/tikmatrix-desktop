@@ -206,6 +206,7 @@ jobs:
         continue-on-error: true
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHANGELOG_TOKEN: ${{ secrets.API_KEY }}
           DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
           KIND: client
           VERSION: ${{ needs.create-tag.outputs.app_version }}
