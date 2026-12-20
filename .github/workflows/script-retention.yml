@@ -11,11 +11,11 @@ on:
     secrets:
       MCP_READONLY_BEARER_TOKEN:
         required: true
-      R2_ACCOUNT_ID_NIO:
+      R2_SCRIPT_ACCOUNT_ID:
         required: true
-      R2_ACCESS_KEY_ID_NIO:
+      R2_SCRIPT_ACCESS_KEY_ID:
         required: true
-      R2_SECRET_ACCESS_KEY_NIO:
+      R2_SCRIPT_SECRET_ACCESS_KEY:
         required: true
 
 permissions:
@@ -41,9 +41,9 @@ jobs:
         continue-on-error: true
         env:
           MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_SCRIPT_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_SCRIPT_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SCRIPT_SECRET_ACCESS_KEY }}
           AWS_EC2_METADATA_DISABLED: 'true'
           APPLY_FLAG: ${{ (github.event_name == 'workflow_call' || inputs.apply) && '--apply' || '' }}
         run: node .github/scripts/script-retention.mjs $APPLY_FLAG

@@ -236,6 +236,9 @@ jobs:
           SSH_KEY_FILE: ~/.ssh/deploy_key
           REMOTE_DIR: /home/deploy/apps/tikmatrix-api-rs
           DEPLOY_GEOLITE: ${{ inputs.deploy_geolite }}
+          CF_R2_SCRIPT_ACCOUNT_ID: ${{ secrets.R2_SCRIPT_ACCOUNT_ID }}
+          CF_R2_SCRIPT_ACCESS_KEY_ID: ${{ secrets.R2_SCRIPT_ACCESS_KEY_ID }}
+          CF_R2_SCRIPT_SECRET_ACCESS_KEY: ${{ secrets.R2_SCRIPT_SECRET_ACCESS_KEY }}
           ENV_PROD_FILE: tikmatrix-platform/server/src-rs/.env.prod
           SUPPORT_SENDER_TOKEN: ${{ secrets.SUPPORT_SENDER_TOKEN }}
           SUPPORT_CONTROL_BOT_TOKEN: ${{ secrets.SUPPORT_CONTROL_BOT_TOKEN }}
@@ -252,6 +255,18 @@ jobs:
           SERVER_PORT="${{ matrix.server.port }}"
           SERVER_USER="${{ matrix.server.user }}"
 
+          # Reject missing or partial private storage settings before changing a node.
+          if [[ ! "$CF_R2_SCRIPT_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ||
+                ! "$CF_R2_SCRIPT_ACCESS_KEY_ID" =~ ^[0-9a-fA-F]{32}$ ||
+                ! "$CF_R2_SCRIPT_SECRET_ACCESS_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "Missing or invalid R2_SCRIPT secrets" >&2
+            exit 1
+          fi
+          if grep -Eq '^CF_R2_SCRIPT_(ACCOUNT_ID|ACCESS_KEY_ID|SECRET_ACCESS_KEY)=' "$ENV_PROD_FILE" ||
+             grep -Fxiq "CF_ACCOUNT_ID=$CF_R2_SCRIPT_ACCOUNT_ID" "$ENV_PROD_FILE"; then
+            echo "Conflicting private R2 settings or duplicate account" >&2
+            exit 1
+          fi
           echo "🚀 Deploying to $SERVER_ID ($SERVER_HOST)"
 
           # Source common library functions
@@ -290,6 +305,10 @@ jobs:
           fi
           log_info "Uploading .env from $ENV_PROD_FILE"
           install -m 600 "$ENV_PROD_FILE" .env.tmp
+          sed -i 's/^CF_R2_SCRIPT_BUCKET_NAME=matrix-script-private$/CF_R2_SCRIPT_BUCKET_NAME=tikmatrix-private/' .env.tmp
+          grep -qx 'CF_R2_SCRIPT_BUCKET_NAME=tikmatrix-private' .env.tmp || exit 1
+          printf '\nCF_R2_SCRIPT_ACCOUNT_ID=%s\nCF_R2_SCRIPT_ACCESS_KEY_ID=%s\nCF_R2_SCRIPT_SECRET_ACCESS_KEY=%s\n' \
+            "$CF_R2_SCRIPT_ACCOUNT_ID" "$CF_R2_SCRIPT_ACCESS_KEY_ID" "$CF_R2_SCRIPT_SECRET_ACCESS_KEY" >> .env.tmp
           # Every node receives the same .env; its name is the one line that
           # differs. The API writes it into users.last_node and the x-tm-node
           # response header (tikmatrix-pro#388): server-sgp -> NODE_ID=sgp.

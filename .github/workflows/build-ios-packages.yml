@@ -208,10 +208,10 @@ jobs:
         if: ${{ inputs.publish_manifest }}
         uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
         with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix-script-private
+          r2-account-id: ${{ secrets.R2_SCRIPT_ACCOUNT_ID }}
+          r2-access-key-id: ${{ secrets.R2_SCRIPT_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SCRIPT_SECRET_ACCESS_KEY }}
+          r2-bucket: tikmatrix-private
           source-dir: ./pkg-r2
           destination-dir: script/pkg
 

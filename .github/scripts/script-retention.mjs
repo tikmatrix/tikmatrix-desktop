@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
-const bucket = 'matrix-script-private'
+const bucket = 'tikmatrix-private'
 const prefix = 'script/'
 const targets = new Set([
   'x86_64-pc-windows-msvc',

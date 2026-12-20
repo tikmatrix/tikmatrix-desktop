@@ -84,7 +84,7 @@ Unexpected files protect their whole version directory. Incomplete telemetry or
 a changed deletion plan stops cleanup. The oldest eligible versions go first, up
 to 500 objects per run.
 
-### Private bucket (`matrix-script-private`) — `script-retention.yml`
+### Private bucket (`tikmatrix-private`) — `script-retention.yml`
 
 Successful published `main` runs of `build-script-all.yml` call
 `script-retention.yml`, which checks only recognized paths under `script/`
