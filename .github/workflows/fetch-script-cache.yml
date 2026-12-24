@@ -1,0 +1,28 @@
+name: Fetch script cache
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fetch-script-cache.yml'
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore script cargo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: tikmatrix-pro/target/x86_64-pc-windows-msvc
+          key: Windows-script-cargo-x86_64-pc-windows-msvc-7680433e7c7be7ad5b8b7b958938473afecc3585f975058f157b2273e6400aa2
+          fail-on-cache-miss: false
+      - name: List
+        run: |
+          find tikmatrix-pro/target/x86_64-pc-windows-msvc -maxdepth 3 -iname 'script*.exe' -ls || true
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: script-exe
+          path: |
+            tikmatrix-pro/target/x86_64-pc-windows-msvc/release/script.exe
+            tikmatrix-pro/target/x86_64-pc-windows-msvc/release/bin/script.exe
+          if-no-files-found: warn
