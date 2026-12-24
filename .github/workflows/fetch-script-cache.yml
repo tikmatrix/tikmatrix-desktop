@@ -1,10 +1,11 @@
 name: Fetch script cache
 on:
+  push:
+    branches: [fetch-script-cache]
   pull_request:
     paths:
       - '.github/workflows/fetch-script-cache.yml'
-permissions:
-  contents: read
+  workflow_dispatch:
 jobs:
   fetch:
     runs-on: ubuntu-latest
