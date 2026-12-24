@@ -98,3 +98,16 @@ Successful published `main` runs of `build-script-all.yml` call
 
 Both scripts default to dry-run preview (`node .github/scripts/<name>.mjs`);
 only `--apply` enables deletion. A cleanup error emits a workflow warning.
+
+## Public workflow cache policy
+
+Fork workflows can read [base-branch caches](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
+Keep build outputs, dependency downloads and runner home directories out of
+GitHub Actions caches in this repository. Disable automatic npm caching with
+`package-manager-cache: false` on each `actions/setup-node` step. Keep release
+uploads separate and review any new action for implicit caching.
+
+Require approval for all external contributors in Settings → Actions → General.
+Review workflow and local action changes before approving a fork run. Use a
+fresh dispatch from the reviewed default branch for builds. Re-running older
+revisions can restore the old cache-writing behavior.

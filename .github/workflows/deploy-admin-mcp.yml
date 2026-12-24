@@ -49,6 +49,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
+          package-manager-cache: false
 
       # wrangler deploy 会把 vars 连同值打印到日志里，而本仓库是公开的，
       # 日志谁都能看。wrangler.jsonc 里出现形似密钥的值就直接失败，不部署
@@ -58,14 +59,6 @@ jobs:
 
       - name: Run unit tests
         run: npm test
-
-      - name: Cache npm downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-admin-mcp-${{ runner.os }}-${{ hashFiles('tikmatrix-platform/admin-mcp/package.json') }}
-          restore-keys: |
-            npm-admin-mcp-${{ runner.os }}-
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund

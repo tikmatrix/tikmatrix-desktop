@@ -89,21 +89,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
+          package-manager-cache: false
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-
-      - name: Cache Rust dependencies
-        if: ${{ inputs.macos_runner != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tikmatrix-pro/target
-          key: ${{ runner.os }}-ios-qjs-cargo-${{ hashFiles('tikmatrix-pro/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-ios-qjs-cargo-
 
       - name: Resolve version
         id: resolve-version
