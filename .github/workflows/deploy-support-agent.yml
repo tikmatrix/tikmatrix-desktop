@@ -122,6 +122,7 @@ jobs:
           ISSUE_TOKEN: ${{ secrets.SUPPORT_ISSUE_GITHUB_TOKEN || secrets.AGENT_REPO_TOKEN }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
           MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
         run: |
@@ -134,6 +135,7 @@ jobs:
             [[ "$SUPPORT_SENDER_TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid SUPPORT_SENDER_TOKEN secret' >&2; exit 1; }
             [[ -z "$DEEPSEEK_API_KEY" || "$DEEPSEEK_API_KEY" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid DEEPSEEK_API_KEY secret format' >&2; exit 1; }
             [[ -z "$GEMINI_API_KEY" || "$GEMINI_API_KEY" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid GEMINI_API_KEY secret format' >&2; exit 1; }
+            [[ -z "$OPENAI_API_KEY" || "$OPENAI_API_KEY" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid OPENAI_API_KEY secret format' >&2; exit 1; }
             [[ -z "$TURSO_API_TOKEN" || "$TURSO_API_TOKEN" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid TURSO_API_TOKEN secret format' >&2; exit 1; }
             [[ -z "$MCP_READONLY_BEARER_TOKEN" || "$MCP_READONLY_BEARER_TOKEN" =~ ^[^[:space:]]+$ ]] || { echo 'Invalid MCP_READONLY_BEARER_TOKEN secret format' >&2; exit 1; }
             # stdin, not command arguments or logs, carries the restricted key.
@@ -150,6 +152,7 @@ jobs:
               printf 'SUPPORT_AGENT_PLATFORM_REPO=/opt/tikmatrix-support/platform\n'
               if [[ -n "$DEEPSEEK_API_KEY" ]]; then printf 'DEEPSEEK_API_KEY=%s\n' "$DEEPSEEK_API_KEY"; fi
               if [[ -n "$GEMINI_API_KEY" ]]; then printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY"; fi
+              if [[ -n "$OPENAI_API_KEY" ]]; then printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY"; fi
               if [[ -n "$TURSO_API_TOKEN" ]]; then printf 'TURSO_API_TOKEN=%s\n' "$TURSO_API_TOKEN"; fi
               if [[ -n "$MCP_READONLY_BEARER_TOKEN" ]]; then
                 printf 'ADMIN_MCP_URL=https://mcp.niostack.com/mcp\n'
