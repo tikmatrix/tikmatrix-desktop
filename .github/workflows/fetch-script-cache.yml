@@ -8,22 +8,26 @@ on:
   workflow_dispatch:
 jobs:
   fetch:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Restore script cargo cache
         uses: actions/cache/restore@v4
         with:
-          path: tikmatrix-pro/target/x86_64-pc-windows-msvc
+          path: tikmatrix-pro\target\x86_64-pc-windows-msvc
           key: Windows-script-cargo-x86_64-pc-windows-msvc-7680433e7c7be7ad5b8b7b958938473afecc3585f975058f157b2273e6400aa2
-          fail-on-cache-miss: false
-      - name: List
+          fail-on-cache-miss: true
+      - name: Collect script binaries
+        shell: pwsh
         run: |
-          find tikmatrix-pro/target/x86_64-pc-windows-msvc -maxdepth 3 -iname 'script*.exe' -ls || true
-      - name: Upload exe
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Get-ChildItem -Path 'tikmatrix-pro\target\x86_64-pc-windows-msvc' -Recurse -Filter 'script*.exe' -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host $_.FullName $_.Length
+            Copy-Item $_.FullName (Join-Path out (($_.Directory.Name + '_' + $_.Name))) -Force
+          }
+          Get-ChildItem out | Format-Table Name,Length
+      - name: Upload script binaries
         uses: actions/upload-artifact@v4
         with:
           name: script-exe
-          path: |
-            tikmatrix-pro/target/x86_64-pc-windows-msvc/release/script.exe
-            tikmatrix-pro/target/x86_64-pc-windows-msvc/release/bin/script.exe
-          if-no-files-found: warn
+          path: out/*
+          if-no-files-found: error
