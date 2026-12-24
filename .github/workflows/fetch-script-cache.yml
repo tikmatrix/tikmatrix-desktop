@@ -13,7 +13,10 @@ jobs:
       - name: Restore script cargo cache
         uses: actions/cache/restore@v4
         with:
-          path: tikmatrix-pro\target\x86_64-pc-windows-msvc
+          path: |
+            ~\.cargo\registry
+            ~\.cargo\git
+            tikmatrix-pro\target\x86_64-pc-windows-msvc
           key: Windows-script-cargo-x86_64-pc-windows-msvc-7680433e7c7be7ad5b8b7b958938473afecc3585f975058f157b2273e6400aa2
           fail-on-cache-miss: true
       - name: Collect script binaries
