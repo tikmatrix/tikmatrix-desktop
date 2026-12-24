@@ -305,8 +305,10 @@ jobs:
           fi
           log_info "Uploading .env from $ENV_PROD_FILE"
           install -m 600 "$ENV_PROD_FILE" .env.tmp
-          sed -i 's/^CF_R2_SCRIPT_BUCKET_NAME=matrix-script-private$/CF_R2_SCRIPT_BUCKET_NAME=tikmatrix-private/' .env.tmp
-          grep -qx 'CF_R2_SCRIPT_BUCKET_NAME=tikmatrix-private' .env.tmp || exit 1
+          if [[ "$(grep '^CF_R2_SCRIPT_BUCKET_NAME=' .env.tmp)" != 'CF_R2_SCRIPT_BUCKET_NAME=tikmatrix-private' ]]; then
+            echo "Missing or unexpected private R2 bucket" >&2
+            exit 1
+          fi
           printf '\nCF_R2_SCRIPT_ACCOUNT_ID=%s\nCF_R2_SCRIPT_ACCESS_KEY_ID=%s\nCF_R2_SCRIPT_SECRET_ACCESS_KEY=%s\n' \
             "$CF_R2_SCRIPT_ACCOUNT_ID" "$CF_R2_SCRIPT_ACCESS_KEY_ID" "$CF_R2_SCRIPT_SECRET_ACCESS_KEY" >> .env.tmp
           # Every node receives the same .env; its name is the one line that
