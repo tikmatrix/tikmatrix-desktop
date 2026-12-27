@@ -1,6 +1,13 @@
 name: Mac checkpoint retention
 on:
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      apply:
+        description: "Expire Mac checkpoints after 31 days (off for a read-only preview)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -10,39 +17,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  audit:
+  cleanup:
     if: github.repository == 'tikmatrix/tikmatrix-desktop' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: Check private checkpoint storage and lifecycle policy
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/macos
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          package-manager-cache: false
+      - run: node --test .github/scripts/macos/retention.test.mjs
+      - name: Expire abandoned private Mac checkpoints
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_SCRIPT_ACCOUNT_ID }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_SCRIPT_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SCRIPT_SECRET_ACCESS_KEY }}
           AWS_EC2_METADATA_DISABLED: 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$R2_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ && "$GITHUB_REPOSITORY_ID" == 734165758 ]]
-          export AWS_ENDPOINT_URL_S3="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
-          export AWS_REGION=auto
-          prefix="ci/macos/v1/$GITHUB_REPOSITORY_ID/"
-          aws s3api list-objects-v2 --bucket tikmatrix-private --prefix "$prefix" \
-            --no-paginate --max-keys 1 --query '{CheckpointFound:KeyCount}' --output json
-          if aws s3api get-bucket-lifecycle-configuration --bucket tikmatrix-private \
-              --output json > "$RUNNER_TEMP/rules.json" 2>"$RUNNER_TEMP/rules.err"; then
-            jq --arg prefix "$prefix" '{
-              rules: (.Rules | length),
-              abortMultipart: ([.Rules[] | select(.AbortIncompleteMultipartUpload)] | length),
-              expirations: ([.Rules[] | select(.Expiration)] | length),
-              checkpointDays: [.Rules[] | select((.Filter.Prefix // .Prefix) == $prefix and .Status == "Enabled") | .Expiration.Days]
-            }' "$RUNNER_TEMP/rules.json"
-          elif grep -q NoSuchLifecycleConfiguration "$RUNNER_TEMP/rules.err"; then
-            echo "No lifecycle configuration"
-          elif grep -Eq 'AccessDenied|Forbidden|Unauthorized' "$RUNNER_TEMP/rules.err"; then
-            echo "::notice::No bucket lifecycle permission"
-          else
-            echo "::error::Cannot read bucket lifecycle configuration"
-            exit 1
-          fi
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply == true }}
+        run: node .github/scripts/macos/retention.mjs

@@ -77,11 +77,24 @@ private app, certificate or source checkout belongs in public Actions artifacts.
 Each restore verifies the upstream digest before unpacking. If an input has
 expired, rerun its producer with its own intact input. A successful registration
 retires the five exact keys for its chain. Failed or cancelled attempts can leave
-private objects for recovery. The existing script retention task only manages
-`script/`. Use a scoped bucket lifecycle rule for `ci/macos/v1/` if expiry is
-needed, allowing enough time for manual retries.
+private objects for recovery.
 
-Run `node --test .github/scripts/macos/release.test.mjs` and lint the four
+[Mac checkpoint retention](macos-checkpoint-retention.yml) runs daily at
+03:17 UTC (11:17 Beijing time). The object credential does not manage
+bucket policy. The workflow lists only `ci/macos/v1/734165758/` in
+`tikmatrix-private`. Each object gets 31 days from its last modification
+to cover GitHub's 30-day rerun window. The next scheduled run removes up
+to 250 expired checkpoints, oldest first. It verifies the full key with
+the producer's path builder and rechecks the ETag and modification time
+before deletion. Other repositories, unknown files, script packages,
+backups and public downloads are outside the cleanup scope.
+
+Manual runs default to a read-only preview. Review the scanned, expired,
+skipped and deleted counts. If the schedule is interrupted, the next
+pass also covers missed days. A manual run with `apply` enabled uses the
+same age and scope checks. Avoid adding a bucket-wide expiration rule.
+
+Run `node --test .github/scripts/macos/*.test.mjs` and lint the five
 changed workflows with `actionlint` before changing these stages. Tests use
 temporary keys, simulated Apple commands and local storage. For the first
 authorized release, verify the live signing identity, both stapled tickets,
