@@ -1,0 +1,308 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { objectKey, previous, retirementKeys } from './checkpoint.mjs'
+import { retry } from './common.mjs'
+import { verifyUpdate } from './release.mjs'
+
+const script = name => fileURLToPath(new URL(name, import.meta.url))
+const base = {
+  BRAND: 'tikmatrix.pro', GITHUB_RUN_ID: '100', GITHUB_REPOSITORY_ID: '20',
+  SOURCE_SHA: 'a'.repeat(40)
+}
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'matrix-stage-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const dir of ['store', 'ci', 'bin', 'test-temp']) mkdirSync(join(root, dir))
+  const env = {
+    ...base, PATH: join(root, 'bin') + ':' + process.env.PATH,
+    RUNNER_TEMP: join(root, 'test-temp'), GITHUB_OUTPUT: join(root, 'out')
+  }
+  function tool(name, body) {
+    const file = join(root, 'bin', name)
+    writeFileSync(file, '#!/bin/bash\nset -eu\n' + body + '\n')
+    chmodSync(file, 0o700)
+  }
+  function execute(file, task, extra = {}) {
+    return spawnSync(process.execPath, [script(file), task], {
+      cwd: root, env: { ...env, ...extra }, encoding: 'utf8', timeout: 15000
+    })
+  }
+  return { root, env, tool, execute, dir: join(root, 'ci/.mac-stage') }
+}
+
+test('private paths bind the producing job, actual source, run, repository, brand and digest', () => {
+  const a = '1'.repeat(64)
+  const key = objectKey('compile', a, base)
+  for (const change of [{ BRAND: 'igmatrix' }, { GITHUB_RUN_ID: '101' },
+    { GITHUB_REPOSITORY_ID: '21' }, { SOURCE_SHA: 'b'.repeat(40) }]) {
+    assert.notEqual(objectKey('compile', a, { ...base, ...change }), key)
+  }
+  assert.equal(objectKey('compile', a, { ...base, GITHUB_RUN_ATTEMPT: '2' }), key)
+  assert.notEqual(objectKey('sign-app', a, base), key)
+  assert.notEqual(objectKey('compile', '2'.repeat(64), base), key)
+  assert.throws(() => objectKey('upload', a, base))
+  assert.throws(() => objectKey('compile', '', base))
+  assert.throws(() => objectKey('package', a, { ...base, BRAND: '../bad' }))
+})
+
+test('failed stage restores identical input on a fresh runner without a compile. Corruption stops before extraction', t => {
+  const { root, dir, tool, execute } = fixture(t)
+  tool('curl', [
+    'read -r auth',
+    '[[ "$auth" == *fake-secret* && "$*" != *fake-secret* ]]',
+    'while (($#)); do',
+    ' case "$1" in',
+    '  --output) dest="$2";shift;;',
+    '  --upload-file) src="$2";shift;;',
+    '  --request) operation="$2";shift;;',
+    '  https://*.r2.cloudflarestorage.com/tikmatrix-private/ci/macos/*) file="store/$(basename "$1")";;',
+    ' esac; shift',
+    'done',
+    'case "$operation" in PUT) cp "$src" "$file";; GET) cp "$file" "$dest";; *) exit 1;; esac',
+    'printf 200'
+  ].join('\n'))
+  const env = { R2_ACCOUNT: 'a'.repeat(32), R2_ACCESS: 'test', R2_SECRET: 'fake-secret' }
+  const checkpoint = (task, job, digest = '') => execute('checkpoint.mjs', task, {
+    ...env, INPUT_DIGEST: digest, MACOS_STAGE: job
+  })
+  const app = join(dir, 'TikMatrix Pro.app')
+  mkdirSync(app, { recursive: true })
+  writeFileSync(join(app, 'binary'), 'compiled-once', { mode: 0o755 })
+  writeFileSync(join(dir, 'entitlements.plist'), 'entitlements')
+  writeFileSync(join(dir, 'meta.json'), '{}')
+  writeFileSync(join(dir, 'private.p8'), 'unexpected')
+  assert.notEqual(checkpoint('save', 'compile').status, 0)
+  assert.deepEqual(readdirSync(join(root, 'store')), [])
+  rmSync(join(dir, 'private.p8'))
+  const saved = checkpoint('save', 'compile')
+  assert.equal(saved.status, 0, saved.stderr)
+  const digest = readFileSync(join(root, 'out'), 'utf8').trim().split('=')[1]
+  for (let n = 0; n < 2; n++) {
+    rmSync(dir, { recursive: true })
+    const restored = checkpoint('restore', 'sign-app', digest)
+    assert.equal(restored.status, 0, restored.stderr)
+    assert.equal(readFileSync(join(app, 'binary'), 'utf8'), 'compiled-once')
+    writeFileSync(join(app, 'binary'), 'partially signed')
+  }
+  rmSync(dir, { recursive: true })
+  writeFileSync(join(root, 'store', digest + '.tar.gz'), 'changed')
+  const bad = checkpoint('restore', 'sign-app', digest)
+  assert.notEqual(bad.status, 0)
+  assert.match(bad.stderr, /does not match upstream/)
+  assert.deepEqual(readdirSync(join(root, 'ci')), [])
+  assert.deepEqual(readdirSync(join(root, 'test-temp')), [])
+})
+
+test('timestamp outage retries codesign only and removes temporary credentials', t => {
+  const { root, env, tool } = fixture(t)
+  tool('security', [
+    'case "$1" in',
+    ' find-identity) echo \'"Fixture Identity"\' ;;',
+    ' delete-keychain) echo cleanup >>record ;;',
+    'esac'
+  ].join('\n'))
+  tool('sleep', 'exit 0')
+  tool('codesign', [
+    'echo "$*" >>record',
+    'if [ ! -f failed ]; then touch failed; echo "The timestamp service is not available." >&2; exit 1; fi'
+  ].join('\n'))
+  const signApp = () => spawnSync('bash', [script('sign.sh'), 'Test.app', 'entitlements.plist'], {
+    cwd: root, encoding: 'utf8', env: {
+      ...env, APPLE_CERTIFICATE: 'dGVzdA==', APPLE_CERTIFICATE_PASSWORD: 'dummy',
+      APPLE_SIGNING_IDENTITY: 'Fixture Identity'
+    }
+  })
+  const result = signApp()
+  assert.equal(result.status, 0, result.stderr)
+  const calls = readFileSync(join(root, 'record'), 'utf8').trim().split('\n')
+  assert.equal(calls.length, 3)
+  assert.equal(calls[0], calls[1])
+  assert.match(calls[0], /--timestamp .*--options runtime --entitlements/)
+  assert.equal(calls[2], 'cleanup')
+  tool('codesign', 'echo bad >>record; echo "invalid identity" >&2; exit 1')
+  assert.equal(signApp().status, 1)
+  assert.equal(readFileSync(join(root, 'record'), 'utf8').split('bad').length, 2)
+  assert.deepEqual(readdirSync(join(root, 'test-temp')), [])
+})
+
+test('transient retries end at the limit', () => {
+  let attempts = 0
+  assert.throws(() => retry('temporary', () => { attempts++; throw new Error('bad') }, 3, () => {}))
+  assert.equal(attempts, 3)
+})
+
+function signedUpdate() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const encoded = (...inputs) => Buffer.concat(inputs).toString('base64')
+  const wrap = text => Buffer.from(text).toString('base64')
+  const id = Buffer.from('12345678')
+  const payload = Buffer.from('release')
+  const pk = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
+  const key = wrap('comment\n' + encoded(Buffer.from('Ed'), id, pk))
+  const sig = sign(null, createHash('blake2b512').update(payload).digest(), privateKey)
+  const auth = sign(null, Buffer.concat([sig, Buffer.from('original')]), privateKey)
+  const text = 'comment\n' + encoded(Buffer.from('ED'), id, sig) + '\ntrusted comment: original\n' + encoded(auth)
+  return { key, text, wrap, encoded, pk, payload }
+}
+
+test('updater payload, public key and trusted comment must match', () => {
+  const { key, text, wrap, encoded, pk, payload } = signedUpdate()
+  verifyUpdate(key, wrap(text), payload)
+  assert.throws(() => verifyUpdate(key, wrap(text), Buffer.from('changed')))
+  assert.throws(() => verifyUpdate(key, wrap(text.replace('original', 'changed')), payload))
+  assert.throws(() => verifyUpdate(wrap('comment\n' + encoded(Buffer.from('Ed'), Buffer.alloc(8), pk)), wrap(text), payload))
+})
+
+function writeFixture(dir) {
+  const contents = join(dir, 'TikMatrix Pro.app/Contents')
+  mkdirSync(join(contents, 'MacOS'), { recursive: true })
+  writeFileSync(join(contents, 'MacOS/TikMatrix'), 'binary')
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({
+    brand: base.BRAND, source: base.SOURCE_SHA, core: 'b'.repeat(40),
+    version: '1.2.3', cli: '2.11.4', prefix: 'desktop/tikmatrix.pro/1.2.3'
+  }))
+}
+
+test('rejected app notarization cannot staple or publish. Retrying accepts the signed input', t => {
+  const { root, dir, tool, execute } = fixture(t)
+  writeFixture(dir)
+  tool('plutil', [
+    'case "$2" in',
+    ' CFBundleIdentifier) echo com.tikmatrix.pro ;;',
+    ' CFBundleShortVersionString) echo 1.2.3 ;;',
+    ' CFBundleExecutable) echo TikMatrix ;;',
+    ' *) exit 1 ;; esac'
+  ].join('\n'))
+  tool('codesign', 'echo "Authority=Developer ID Application: Test" >&2; echo "Timestamp=Test" >&2; echo "flags=0x10000(runtime)" >&2')
+  for (const cmd of ['ditto', 'lipo', 'spctl']) tool(cmd, 'exit 0')
+  tool('xcrun', [
+    'echo "$1 $2" >>events',
+    'case "$1 $2" in',
+    ' "notarytool submit") echo \'{"id":"00000000-0000-0000-0000-000000000000"}\' ;;',
+    ' "notarytool wait") printf \'{"status":"%s"}\' "$OUTCOME" ;;',
+    ' "stapler staple"|"stapler validate") exit 0 ;;',
+    ' *) exit 1 ;; esac'
+  ].join('\n'))
+  const run = outcome => execute('release.mjs', 'notarize-app', {
+    APPLE_API_KEY: 'dummy', APPLE_API_ISSUER: 'dummy', APPLE_API_KEY_P8_BASE64: 'ZHVtbXk=', OUTCOME: outcome
+  })
+  const failed = run('Invalid')
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.stderr, /Notarization not accepted/)
+  assert.equal(readFileSync(join(root, 'events'), 'utf8'), 'notarytool submit\nnotarytool wait\n')
+  assert.deepEqual(readdirSync(join(root, 'test-temp')), [])
+  const second = run('Accepted')
+  assert.equal(second.status, 0, second.stderr)
+  assert.match(readFileSync(join(root, 'events'), 'utf8'), /stapler staple\nstapler validate\n$/)
+})
+
+function readyFixture(t) {
+  const kit = fixture(t)
+  const { root, dir, tool } = kit
+  const target = join(dir, 'release')
+  const product = join(root, 'tikmatrix-pro')
+  mkdirSync(target, { recursive: true })
+  mkdirSync(join(product, 'scripts'), { recursive: true })
+  mkdirSync(join(product, 'src-tauri'))
+  const { key: pubkey, text, wrap, payload } = signedUpdate()
+  const record = wrap(text)
+  const prefix = join(target, 'TikMatrix Pro_1.2.3_universal')
+  writeFileSync(prefix + '.app.tar.gz', payload)
+  writeFileSync(prefix + '.app.tar.gz.sig', record)
+  writeFileSync(prefix + '.dmg', 'disk')
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({
+    brand: base.BRAND, source: base.SOURCE_SHA, core: 'b'.repeat(40), pubkey,
+    version: '1.2.3', cli: '2.11.4', prefix: 'desktop/tikmatrix.pro/1.2.3'
+  }))
+  writeFileSync(join(product, 'src-tauri/tauri.conf.json'), JSON.stringify({ version: '1.2.3', plugins: { updater: { pubkey } } }))
+  tool('git', 'echo "$SOURCE_SHA"')
+  return { ...kit, product, target }
+}
+
+test('an upload retry uses the same three files and rejects unrecognized files', t => {
+  const { tool, execute, target, root } = readyFixture(t)
+  tool('curl', [
+    '[[ "$*" == *tikmatrix.pro/1.2.3/TikMatrix%20Pro_1.2.3_universal.* ]]',
+    'echo checked >>calls',
+    'if [[ -n "$CORRUPT" ]]; then echo changed >"$8"; else cp "ci/.mac-stage/release/$(basename "$9" | sed "s/%20/ /g")" "$8"; fi'
+  ].join('\n'))
+  // Drop sleep in this isolated process while retaining all retry attempts.
+  writeFileSync(join(root, 'no-wait.cjs'), 'Atomics.wait = () => {}')
+  const confirm = corrupt => execute('release.mjs', 'confirm-upload', {
+    NODE_OPTIONS: '--require=./no-wait.cjs', CORRUPT: corrupt
+  })
+  const bad = confirm('1')
+  assert.notEqual(bad.status, 0)
+  assert.match(bad.stderr, /Uploaded file mismatch/)
+  const good = confirm('')
+  assert.equal(good.status, 0, good.stderr)
+  assert.equal(readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').length, 6)
+  writeFileSync(join(target, 'stale.dmg'), 'old')
+  assert.notEqual(confirm('').status, 0)
+})
+
+test('registration fails closed on HTTP error and passes literal notes without shell evaluation', t => {
+  const { execute, product } = readyFixture(t)
+  writeFileSync(join(product, 'scripts/update-version.js'), [
+    "const fs = require('node:fs')",
+    "if (!process.argv.includes('--notes=' + process.env.NOTES)) process.exit(1)",
+    "if (!fs.existsSync('target/universal-apple-darwin/release/bundle/macos/TikMatrix Pro.app.tar.gz.sig')) process.exit(1)",
+    "console.log('update_version_info: ' + process.env.HTTP_CODE + ' status')"
+  ].join('\n'))
+  writeFileSync(join(product, 'scripts/update-download-url.js'), "console.log('registered')")
+  const update = (code, gray) => execute('release.mjs', 'register', {
+    NOTES: 'line one\n"a" $(exit 99) & b', HTTP_CODE: code, GRAY: gray, API_KEY: 'fake'
+  })
+  const failed = update('503', '0')
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.stderr, /Manifest update not confirmed/)
+  assert.doesNotMatch(failed.stdout, /registered/)
+  assert.notEqual(update('200', '101').status, 0)
+  const good = update('200', '10')
+  assert.equal(good.status, 0, good.stderr)
+  assert.match(good.stdout, /registered/)
+})
+
+test('workflow routes each brand to the same isolated dependency graph', () => {
+  const stages = readFileSync(script('../../workflows/matrix-macos-brand.yml'), 'utf8')
+  const wrapper = readFileSync(script('../../workflows/build-matrix-macos.yml'), 'utf8')
+  for (const brand of ['tikmatrix.pro', 'tikmatrix', 'igmatrix']) assert(wrapper.includes('brand: ' + brand + '\n'))
+  for (const [job, producer] of Object.entries(previous)) {
+    const body = stages.split('\n  ' + job + ':\n')[1].split(/\n  [\w-]+:\n/)[0]
+    assert(body.includes('MACOS_STAGE: ' + job + '\n'))
+    assert(body.includes('needs.' + producer + '.outputs.digest'))
+    assert(body.includes('*restore') || body.includes('&restore'))
+    assert(!body.includes('rust-toolchain'))
+    if (job !== 'register') assert(body.includes('needs: ' + producer + '\n'))
+  }
+  assert(stages.includes('MACOS_STAGE: compile\n'))
+  const register = stages.split('\n  register:\n')[1]
+  assert.match(register, /if: github.run_attempt != '1'[\s\S]+confirm-upload[\s\S]+release.mjs" register/)
+  assert.equal(stages.match(/rust-toolchain@/g).length, 1)
+  assert.equal(stages.match(/r2-bucket: matrix/g).length, 1)
+  assert(!stages.includes('actions/upload-artifact'))
+})
+
+test('only exact digests from five successful jobs in this run can be retired', () => {
+  const stages = [...new Set(Object.values(previous))]
+  const jobs = Object.fromEntries(stages.map(stage => [stage, {
+    result: 'success', outputs: { digest: 'f'.repeat(64) }
+  }]))
+  jobs.upload = { result: 'success', outputs: {} }
+  const keys = retirementKeys(jobs, base)
+  assert.equal(keys.length, 5)
+  for (const stage of stages) assert(keys.includes(objectKey(stage, 'f'.repeat(64), base)))
+  assert(keys.every(key => key.startsWith('ci/macos/v1/20/100/tikmatrix.pro/')))
+  jobs.compile.outputs.digest = '../other'
+  assert.throws(() => retirementKeys(jobs, base))
+  jobs.compile.outputs.digest = 'f'.repeat(64)
+  jobs.upload.result = 'failure'
+  assert.throws(() => retirementKeys(jobs, base))
+})

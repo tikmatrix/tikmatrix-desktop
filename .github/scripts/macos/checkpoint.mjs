@@ -1,0 +1,99 @@
+// The workflow is public. Unsigned bundles must never be uploaded as GitHub
+// artifacts. A new workflow run cannot select a previous run's inputs.
+import assert from 'node:assert/strict'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { command, context, output, sha } from './common.mjs'
+
+export const previous = {
+  'sign-app': 'compile', 'notarize-app': 'sign-app', package: 'notarize-app',
+  'notarize-dmg': 'package', upload: 'notarize-dmg', register: 'notarize-dmg'
+}
+const producers = new Set(Object.values(previous))
+
+export function objectKey(stage, digest, env = process.env) {
+  const { run, repo, brand, source } = context(env)
+  assert(producers.has(stage), 'Unexpected producer')
+  assert.match(digest, /^[0-9a-f]{64}$/, 'Missing or invalid upstream digest')
+  return ['ci/macos/v1', repo, run, brand, source, stage, digest + '.tar.gz'].join('/')
+}
+
+function transfer(op, key, file, digest) {
+  const { R2_ACCOUNT: account, R2_ACCESS: access, R2_SECRET: secret } = process.env
+  if (!/^[a-f0-9]{32}$/i.test(account ?? '') ||
+      ![access, secret].every(x => x && /^[a-zA-Z0-9+/=_-]+$/.test(x))) {
+    throw new Error('Missing or malformed private R2 credentials')
+  }
+  const args = ['-q', '--proto', '=https', '--fail', '--silent', '--show-error',
+    '--connect-timeout', '15', '--max-time', '240', '--retry', '3', '--retry-all-errors',
+    '--aws-sigv4', 'aws:amz:auto:s3', '--config', '-', '--request', op,
+    '--header', 'x-amz-content-sha256: ' + (op === 'PUT' ? digest : 'UNSIGNED-PAYLOAD'),
+    '--output', op === 'GET' ? file : '/dev/null', '--write-out', '%{http_code}']
+  if (op === 'PUT') args.push('--upload-file', file)
+  args.push('https://' + account + '.r2.cloudflarestorage.com/tikmatrix-private/' + key)
+  // Never put credentials in argv or print the request on failure.
+  const status = command('curl', args, { input: 'user = "' + access + ':' + secret + '"\n' })
+  assert.match(status, /^2\d\d$/, 'Private storage request failed')
+}
+
+function files(dir) {
+  for (const p of readdirSync(dir, { recursive: true })) {
+    const info = lstatSync(join(dir, p))
+    assert(info.isDirectory() || (info.isFile() && info.nlink === 1), 'Unexpected checkpoint entry')
+  }
+}
+
+// Keep the upload allowlist narrow. The app has no frameworks or sidecars.
+export function checkLayout(stage, ctx = context()) {
+  const { dir, name } = ctx
+  const packed = stage === 'package' || stage === 'notarize-dmg'
+  const expected = packed ? ['meta.json', 'release'] : ['meta.json', name + '.app', 'entitlements.plist']
+  assert.deepEqual(readdirSync(dir).sort(), expected.sort())
+  files(dir)
+}
+
+export function retirementKeys(jobs, env = process.env) {
+  assert.equal(jobs.upload.result, 'success')
+  return [...producers].map(p => {
+    assert.equal(jobs[p].result, 'success')
+    return objectKey(p, jobs[p].outputs.digest, env)
+  })
+}
+
+function main(mode) {
+  const { dir } = context()
+  const stage = process.env.MACOS_STAGE
+  if (mode === 'retire') {
+    assert.equal(stage, 'register')
+    const jobs = JSON.parse(process.env.DIGESTS)
+    const keys = retirementKeys(jobs)
+    for (const key of keys) transfer('DELETE', key)
+    return
+  }
+  const temp = mkdtempSync(join(process.env.RUNNER_TEMP, 'matrix-archive-'))
+  const file = join(temp, 'checkpoint.tar.gz')
+  const options = { env: { ...process.env, COPYFILE_DISABLE: '1' } }
+  try {
+    if (mode === 'save') {
+      checkLayout(stage)
+      command('tar', ['-czf', file, '-C', dir, '.'], options)
+      const digest = sha(file)
+      transfer('PUT', objectKey(stage, digest), file, digest)
+      output('digest', digest)
+    } else {
+      assert.equal(mode, 'restore')
+      const digest = process.env.INPUT_DIGEST
+      const parent = previous[stage]
+      transfer('GET', objectKey(parent, digest), file)
+      assert.equal(sha(file), digest, 'Private checkpoint does not match upstream job')
+      mkdirSync(dir, { mode: 0o700 })
+      command('tar', ['-xzf', file, '-C', dir], options)
+      checkLayout(parent)
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv[2])

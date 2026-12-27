@@ -140,8 +140,11 @@ jobs:
   create-tag:
     needs: resolve
     runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.product.outputs.commit }}
     steps:
       - name: Checkout tikmatrix-pro
+        id: product
         if: inputs.product != 'VideoMagic'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,7 +192,7 @@ jobs:
     uses: ./.github/workflows/build-matrix-macos.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
-      branch: ${{ inputs.branch }}
+      branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
       notes: ${{ inputs.notes }}
       gray_percentage: ${{ inputs.gray_percentage }}

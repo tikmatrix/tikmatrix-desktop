@@ -8,9 +8,8 @@ on:
         required: true
         type: string
       branch:
-        description: "Branch to build from"
-        required: false
-        default: "main"
+        description: "Full product commit resolved by the tag job"
+        required: true
         type: string
       build_apps:
         description: "Apps to build"
@@ -36,430 +35,39 @@ on:
 permissions:
   contents: read
 
+# Each brand owns its dependency chain. Failure in one chain must not cancel
+# the others. Re-run the failed job in this run to reuse completed stages.
 jobs:
+
   build-tikmatrix-pro:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'tikmatrix.pro' }}
-    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-latest"]') }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tikmatrix/tikmatrix-pro
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
-          submodules: true
-
-      - name: Checkout tikmatrix-mcp-core
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tikmatrix/tikmatrix-mcp-core
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: main
-          path: tikmatrix-mcp-core
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: lts/*
-          package-manager-cache: false
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Remove stale installers before packaging
-        # Uploads include all files in the bundle folders, including any left by prior builds.
-        shell: bash
-        run: |
-          if [ -d ./tikmatrix-pro/target ]; then
-            find ./tikmatrix-pro/target -maxdepth 3 -type d -name bundle -prune -exec rm -rf {} +
-          fi
-
-      - name: Install dependencies
-        run: npm install
-        working-directory: tikmatrix-pro
-
-      - name: Checkout signing actions
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/actions
-          path: _ci_actions
-
-      - name: Setup macOS signing & notarization
-        uses: ./_ci_actions/.github/actions/setup-macos-signing
-        with:
-          apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
-          apple_certificate_password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          apple_signing_identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          apple_api_key: ${{ secrets.APPLE_API_KEY }}
-          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
-          apple_api_key_p8_base64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-
-      - name: Build TikMatrix Pro package
-        env:
-          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          chmod +x ./build.sh
-          ./build.sh
-        working-directory: tikmatrix-pro
-
-      - name: Verify .app & sign/notarize TikMatrix Pro DMG
-        uses: ./_ci_actions/.github/actions/notarize-macos-dmg
-        with:
-          app_path: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos/TikMatrix Pro.app
-          dmg_dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/dmg
-          apple_signing_identity: ${{ env.APPLE_SIGNING_IDENTITY }}
-          apple_api_key: ${{ env.APPLE_API_KEY }}
-          apple_api_issuer: ${{ env.APPLE_API_ISSUER }}
-          apple_api_key_path: ${{ env.APPLE_API_KEY_PATH }}
-
-      - name: Compute R2 release dir
-        run: echo "R2_RELEASE_DIR=$(node ./scripts/release-paths.js --app=tikmatrix.pro)" >> $GITHUB_ENV
-        working-directory: tikmatrix-pro
-
-      - name: Upload official package to R2
-        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
-        with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix
-          source-dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/dmg
-          destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Prepare TikMatrix Pro macOS updater upload
-        run: |
-          VERSION=$(node -e "console.log(require('./tikmatrix-pro/src-tauri/tauri.conf.json').version)")
-          SRC_DIR="./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos"
-          UPLOAD_DIR="./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos-upload"
-          APP_NAME="TikMatrix Pro"
-          mkdir -p "$UPLOAD_DIR"
-          cp "$SRC_DIR/${APP_NAME}.app.tar.gz" "$UPLOAD_DIR/${APP_NAME}_${VERSION}_universal.app.tar.gz"
-          cp "$SRC_DIR/${APP_NAME}.app.tar.gz.sig" "$UPLOAD_DIR/${APP_NAME}_${VERSION}_universal.app.tar.gz.sig"
-
-      - name: Upload TikMatrix Pro macOS updater to R2
-        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
-        with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix
-          source-dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos-upload
-          destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Update TikMatrix Pro version (macOS)
-        env:
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-version.js --platform=mac --app=tikmatrix.pro "--app-name=TikMatrix Pro" "--notes=${{ inputs.notes }}" --gray-percentage=${{ inputs.gray_percentage }}
-
-      - name: Update TikMatrix Pro download url
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-download-url.js --platform=mac --app=tikmatrix.pro --app-name='TikMatrix Pro'
-
-      - name: Cleanup macOS signing credentials
-        if: always()
-        shell: bash
-        run: |
-          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ] && [ -f "${ORIGINAL_DEFAULT_KEYCHAIN}" ]; then
-            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" >/dev/null 2>&1 || true
-          fi
-          if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
-            security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
-          fi
-          rm -f "${APPLE_API_KEY_PATH:-}"
+    uses: ./.github/workflows/matrix-macos-brand.yml
+    with:
+      brand: tikmatrix.pro
+      source_sha: ${{ inputs.branch }}
+      notes: ${{ inputs.notes }}
+      gray_percentage: ${{ inputs.gray_percentage }}
+      macos_runner: ${{ inputs.macos_runner }}
+    secrets: inherit
 
   build-tikmatrix:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'tikmatrix' }}
-    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-latest"]') }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tikmatrix/tikmatrix-pro
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
-          submodules: true
-
-      - name: Checkout tikmatrix-mcp-core
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tikmatrix/tikmatrix-mcp-core
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: main
-          path: tikmatrix-mcp-core
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: lts/*
-          package-manager-cache: false
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Remove stale installers before packaging
-        # Uploads include all files in the bundle folders, including any left by prior builds.
-        shell: bash
-        run: |
-          if [ -d ./tikmatrix-pro/target ]; then
-            find ./tikmatrix-pro/target -maxdepth 3 -type d -name bundle -prune -exec rm -rf {} +
-          fi
-
-      - name: Install dependencies
-        run: npm install
-        working-directory: tikmatrix-pro
-
-      - name: Checkout signing actions
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/actions
-          path: _ci_actions
-
-      - name: Setup macOS signing & notarization
-        uses: ./_ci_actions/.github/actions/setup-macos-signing
-        with:
-          apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
-          apple_certificate_password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          apple_signing_identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          apple_api_key: ${{ secrets.APPLE_API_KEY }}
-          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
-          apple_api_key_p8_base64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-
-      - name: Build TikMatrix whitelabel package
-        env:
-          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/build-whitelabel.js TikMatrix
-
-      - name: Verify .app & sign/notarize TikMatrix DMG
-        uses: ./_ci_actions/.github/actions/notarize-macos-dmg
-        with:
-          app_path: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos/TikMatrix.app
-          dmg_dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/dmg
-          apple_signing_identity: ${{ env.APPLE_SIGNING_IDENTITY }}
-          apple_api_key: ${{ env.APPLE_API_KEY }}
-          apple_api_issuer: ${{ env.APPLE_API_ISSUER }}
-          apple_api_key_path: ${{ env.APPLE_API_KEY_PATH }}
-
-      - name: Compute R2 release dir
-        run: echo "R2_RELEASE_DIR=$(node ./scripts/release-paths.js --app=tikmatrix)" >> $GITHUB_ENV
-        working-directory: tikmatrix-pro
-
-      - name: Upload TikMatrix package to R2
-        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
-        with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix
-          source-dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/dmg
-          destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Prepare TikMatrix macOS updater upload
-        run: |
-          VERSION=$(node -e "console.log(require('./tikmatrix-pro/src-tauri/tauri.conf.json').version)")
-          SRC_DIR="./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos"
-          UPLOAD_DIR="./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos-upload"
-          APP_NAME="TikMatrix"
-          mkdir -p "$UPLOAD_DIR"
-          cp "$SRC_DIR/${APP_NAME}.app.tar.gz" "$UPLOAD_DIR/${APP_NAME}_${VERSION}_universal.app.tar.gz"
-          cp "$SRC_DIR/${APP_NAME}.app.tar.gz.sig" "$UPLOAD_DIR/${APP_NAME}_${VERSION}_universal.app.tar.gz.sig"
-
-      - name: Upload TikMatrix macOS updater to R2
-        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
-        with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix
-          source-dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos-upload
-          destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Update TikMatrix version (macOS)
-        env:
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-version.js --platform=mac --app=tikmatrix --app-name=TikMatrix "--notes=${{ inputs.notes }}" --gray-percentage=${{ inputs.gray_percentage }}
-
-      - name: Update TikMatrix download url
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-download-url.js --platform=mac --app=tikmatrix --app-name=TikMatrix
-
-      - name: Cleanup macOS signing credentials
-        if: always()
-        shell: bash
-        run: |
-          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ] && [ -f "${ORIGINAL_DEFAULT_KEYCHAIN}" ]; then
-            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" >/dev/null 2>&1 || true
-          fi
-          if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
-            security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
-          fi
-          rm -f "${APPLE_API_KEY_PATH:-}"
+    uses: ./.github/workflows/matrix-macos-brand.yml
+    with:
+      brand: tikmatrix
+      source_sha: ${{ inputs.branch }}
+      notes: ${{ inputs.notes }}
+      gray_percentage: ${{ inputs.gray_percentage }}
+      macos_runner: ${{ inputs.macos_runner }}
+    secrets: inherit
 
   build-igmatrix:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'igmatrix' }}
-    runs-on: ${{ fromJSON(inputs.macos_runner == 'self-hosted' && '["self-hosted","macOS","ARM64","local-mac"]' || '["macos-latest"]') }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tikmatrix/tikmatrix-pro
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: ${{ inputs.branch }}
-          path: tikmatrix-pro
-          submodules: true
-
-      - name: Checkout tikmatrix-mcp-core
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tikmatrix/tikmatrix-mcp-core
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: main
-          path: tikmatrix-mcp-core
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: lts/*
-          package-manager-cache: false
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Remove stale installers before packaging
-        # Uploads include all files in the bundle folders, including any left by prior builds.
-        shell: bash
-        run: |
-          if [ -d ./tikmatrix-pro/target ]; then
-            find ./tikmatrix-pro/target -maxdepth 3 -type d -name bundle -prune -exec rm -rf {} +
-          fi
-
-      - name: Install dependencies
-        run: npm install
-        working-directory: tikmatrix-pro
-
-      - name: Checkout signing actions
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/actions
-          path: _ci_actions
-
-      - name: Setup macOS signing & notarization
-        uses: ./_ci_actions/.github/actions/setup-macos-signing
-        with:
-          apple_certificate: ${{ secrets.APPLE_CERTIFICATE }}
-          apple_certificate_password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          apple_signing_identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          apple_api_key: ${{ secrets.APPLE_API_KEY }}
-          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
-          apple_api_key_p8_base64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-
-      - name: Build IgMatrix whitelabel package
-        env:
-          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/build-whitelabel.js IgMatrix
-
-      - name: Verify .app & sign/notarize IgMatrix DMG
-        uses: ./_ci_actions/.github/actions/notarize-macos-dmg
-        with:
-          app_path: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos/IgMatrix.app
-          dmg_dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/dmg
-          apple_signing_identity: ${{ env.APPLE_SIGNING_IDENTITY }}
-          apple_api_key: ${{ env.APPLE_API_KEY }}
-          apple_api_issuer: ${{ env.APPLE_API_ISSUER }}
-          apple_api_key_path: ${{ env.APPLE_API_KEY_PATH }}
-
-      - name: Compute R2 release dir
-        run: echo "R2_RELEASE_DIR=$(node ./scripts/release-paths.js --app=igmatrix)" >> $GITHUB_ENV
-        working-directory: tikmatrix-pro
-
-      - name: Upload IgMatrix package to R2
-        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
-        with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix
-          source-dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/dmg
-          destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Prepare IgMatrix macOS updater upload
-        run: |
-          VERSION=$(node -e "console.log(require('./tikmatrix-pro/src-tauri/tauri.conf.json').version)")
-          SRC_DIR="./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos"
-          UPLOAD_DIR="./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos-upload"
-          APP_NAME="IgMatrix"
-          mkdir -p "$UPLOAD_DIR"
-          cp "$SRC_DIR/${APP_NAME}.app.tar.gz" "$UPLOAD_DIR/${APP_NAME}_${VERSION}_universal.app.tar.gz"
-          cp "$SRC_DIR/${APP_NAME}.app.tar.gz.sig" "$UPLOAD_DIR/${APP_NAME}_${VERSION}_universal.app.tar.gz.sig"
-
-      - name: Upload IgMatrix macOS updater to R2
-        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317 # v1.5
-        with:
-          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
-          r2-bucket: matrix
-          source-dir: ./tikmatrix-pro/target/universal-apple-darwin/release/bundle/macos-upload
-          destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Update IgMatrix version (macOS)
-        env:
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-version.js --platform=mac --app=igmatrix --app-name=IgMatrix "--notes=${{ inputs.notes }}" --gray-percentage=${{ inputs.gray_percentage }}
-
-      - name: Update IgMatrix download url
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-download-url.js --platform=mac --app=igmatrix --app-name=IgMatrix
-
-      - name: Cleanup macOS signing credentials
-        if: always()
-        shell: bash
-        run: |
-          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ] && [ -f "${ORIGINAL_DEFAULT_KEYCHAIN}" ]; then
-            security default-keychain -d user -s "${ORIGINAL_DEFAULT_KEYCHAIN}" >/dev/null 2>&1 || true
-          fi
-          if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
-            security delete-keychain "${MACOS_SIGNING_KEYCHAIN}" >/dev/null 2>&1 || true
-          fi
-          rm -f "${APPLE_API_KEY_PATH:-}"
+    uses: ./.github/workflows/matrix-macos-brand.yml
+    with:
+      brand: igmatrix
+      source_sha: ${{ inputs.branch }}
+      notes: ${{ inputs.notes }}
+      gray_percentage: ${{ inputs.gray_percentage }}
+      macos_runner: ${{ inputs.macos_runner }}
+    secrets: inherit

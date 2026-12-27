@@ -99,11 +99,13 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     outputs:
+      source_sha: ${{ steps.product.outputs.commit }}
       version: ${{ steps.resolve-version.outputs.version }}
       tag: ${{ steps.resolve-version.outputs.tag }}
       app_version: ${{ steps.resolve-version.outputs.app_version }}
     steps:
       - name: Checkout repository
+        id: product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tikmatrix/tikmatrix-pro
@@ -161,7 +163,7 @@ jobs:
     uses: ./.github/workflows/build-matrix-macos.yml
     with:
       version: ${{ needs.create-tag.outputs.version }}
-      branch: ${{ inputs.branch }}
+      branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
       notes: ${{ inputs.notes }}
       gray_percentage: ${{ inputs.gray_percentage }}

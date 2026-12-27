@@ -28,6 +28,66 @@ name.
 Artifacts published before 2026-09-04 sit flat at the bucket root and were not migrated.
 Their stored URLs still point there and keep working; only new releases use the layout above.
 
+## Retry a Matrix macOS release
+
+Both Matrix dispatch workflows pass the product commit selected by the tag job to
+[the macOS workflow](build-matrix-macos.yml). TikMatrix Pro, TikMatrix and
+IgMatrix each run an [independent chain](matrix-macos-brand.yml). Windows, Linux,
+VideoMagic and MaskMatrix keep their existing workflows.
+
+**Retry in the original Actions run.** Confirm the failed job, brand, version and
+source SHA. Check that no newer publication or other run is in progress for
+that version. For an approved retry, choose **Re-run failed jobs** or re-run the
+individual failed job. GitHub keeps earlier outputs and reruns dependent jobs.
+See [GitHub's retry guide](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+Watch the original run through the deployment procedure. A fresh dispatch
+starts another compile and may cancel a live release.
+
+| Failed job | What a retry uses |
+|---|---|
+| `compile` | Rebuilds this brand, including both CPU targets. Also needed if the first private checkpoint never finished. |
+| `sign-app` | Restores the unsigned universal app. Retries transient timestamp errors with the timestamp requirement intact. |
+| `notarize-app` | Restores the signed app. Retries polling with the same Apple submission ID within the job. |
+| `package` | Restores the stapled app. Recreates the DMG and updater, then signs both. |
+| `notarize-dmg` | Restores the signed distribution files and submits only the DMG. |
+| `upload` | Checks the final files, uploads them and verifies their SHA-256 digests through the download service. |
+| `register` | Restores the same release and pinned writers, rechecking the downloads on a retry. Updates the version manifest and download link without another upload. |
+
+A new attempt at a notarization job submits the signed input again. For an
+Apple rejection inspect the submission before retrying. If registration
+failed partway through, first inspect the current version, rollout, download
+URL and announcement status. A change of source or release scope needs a
+new release check. Do not retry an older run over a newer release.
+
+### Storage and signing
+
+Before compilation, CI checks whether required secrets are configured. This
+check gets boolean flags only and cannot validate actual storage permissions
+or the signing identities. The CI checkout uses Tauri's app-only unsigned build for all three brands.
+Its temporary build entrypoint is restored in a finally block. The signing
+job uses a temporary Developer ID keychain. Only notarization jobs receive
+the Apple API key. The updater requires the configured Tauri signing key
+and its matching public key in the product. The DMG contains the stapled
+app and an Applications link in a plain Finder window.
+
+Private storage uses the existing `R2_SCRIPT_*` access to `tikmatrix-private`
+under `ci/macos/v1/<repository-id>/<run-id>/<brand>/<source-sha>/<job>/<sha256>.tar.gz`.
+Allow reads and writes there and deletion of completed checkpoints. No
+private app, certificate or source checkout belongs in public Actions artifacts.
+Each restore verifies the upstream digest before unpacking. If an input has
+expired, rerun its producer with its own intact input. A successful registration
+retires the five exact keys for its chain. Failed or cancelled attempts can leave
+private objects for recovery. The existing script retention task only manages
+`script/`. Use a scoped bucket lifecycle rule for `ci/macos/v1/` if expiry is
+needed, allowing enough time for manual retries.
+
+Run `node --test .github/scripts/macos/release.test.mjs` and lint the four
+changed workflows with `actionlint` before changing these stages. Tests use
+temporary keys, simulated Apple commands and local storage. For the first
+authorized release, verify the live signing identity, both stapled tickets,
+the updater on both Mac architectures, the three remote file digests, the
+manifest and the download URLs. A local fixture cannot certify Apple or R2.
+
 ## Desktop Kit compatibility
 
 [check-desktop-kit.yml](check-desktop-kit.yml) is a standalone Windows build
