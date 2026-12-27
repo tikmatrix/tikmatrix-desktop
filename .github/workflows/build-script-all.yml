@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version tag; 'auto' uses a release version when publishing or a unique verification version otherwise"
+        description: "Auto or X.Y.Z.label. Publishing adds a strictly increasing numeric revision."
         required: false
         default: "auto"
         type: string
@@ -73,8 +73,8 @@ on:
           - self-hosted
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-script-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -86,6 +86,7 @@ jobs:
     outputs:
       version: ${{ steps.resolve-version.outputs.version }}
       tag: ${{ steps.resolve-version.outputs.tag }}
+      attempt: ${{ steps.resolve-version.outputs.attempt }}
       modules: ${{ steps.resolve-modules.outputs.modules }}
     steps:
       - name: Checkout tikmatrix-pro private repository
@@ -96,24 +97,31 @@ jobs:
           ref: ${{ inputs.branch }}
           fetch-depth: 0
 
+      # Always use the current release policy, including builds of older source refs.
+      - name: Checkout script release checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: main
+          path: release-policy
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/lib
+            src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
       - name: Resolve version
         id: resolve-version
-        run: |
-          if [[ "${{ inputs.version }}" == "auto" || -z "${{ inputs.version }}" ]]; then
-            if [[ "${{ inputs.publish_manifest }}" == "false" ]]; then
-              VERSION="vverify-${GITHUB_RUN_ID}"
-            else
-              VERSION="v$(date -u +%Y.%m.%d.%H%M)-$(git rev-parse --short HEAD)"
-            fi
-            TAG="script-${VERSION}"
-          else
-            VERSION="${{ inputs.version }}"
-            TAG="$VERSION"
-          fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "Resolved version: $VERSION"
-          echo "Resolved tag: $TAG"
+        env:
+          TARGET: script
+          RAW_VERSION: ${{ inputs.version }}
+          MIN_HOST: ${{ inputs.min_host_version }}
+          MIN_SAFE: ${{ inputs.min_safe_version }}
+          PUBLISH_MANIFEST: ${{ inputs.publish_manifest }}
+          MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
+        working-directory: release-policy
+        run: node scripts/lib/script-release-version.mjs
 
       - name: Resolve modules
         id: resolve-modules
@@ -242,8 +250,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           TAG="${{ steps.resolve-version.outputs.tag }}"
 
-          if git ls-remote --tags origin | grep -q "refs/tags/${TAG}$"; then
-            echo "Tag ${TAG} already exists on remote, skipping tag creation"
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null; then
+            echo "Script tag already exists"; exit 1
           else
             git tag -a "${TAG}" -m "Release ${TAG}"
             git push origin "${TAG}"
@@ -258,6 +266,7 @@ jobs:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ inputs.branch }}
       build_target: script
+      checked_attempt: ${{ needs.create-tag.outputs.attempt }}
       publish_manifest: ${{ inputs.publish_manifest }}
       modules: ${{ needs.create-tag.outputs.modules }}
       min_host_version: ${{ inputs.min_host_version }}
@@ -274,6 +283,7 @@ jobs:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ inputs.branch }}
       build_target: script
+      checked_attempt: ${{ needs.create-tag.outputs.attempt }}
       publish_manifest: ${{ inputs.publish_manifest }}
       modules: ${{ needs.create-tag.outputs.modules }}
       min_host_version: ${{ inputs.min_host_version }}
@@ -291,6 +301,7 @@ jobs:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ inputs.branch }}
       build_target: script
+      checked_attempt: ${{ needs.create-tag.outputs.attempt }}
       publish_manifest: ${{ inputs.publish_manifest }}
       modules: ${{ needs.create-tag.outputs.modules }}
       min_host_version: ${{ inputs.min_host_version }}

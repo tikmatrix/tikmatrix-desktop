@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Package version (e.g., 3.5.1.fix_ig_post; 'auto' generates 3.5.1.<date>.<shortsha>)"
+        description: "Auto or X.Y.Z.label. Publishing adds a strictly increasing numeric revision."
         required: false
         default: "auto"
         type: string
@@ -53,8 +53,8 @@ on:
           - self-hosted
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-script-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -94,29 +94,32 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
+      # Always use the current release policy, including builds of older source refs.
+      - name: Checkout script release checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: main
+          path: release-policy
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/lib
+            src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
       - name: Resolve version
         id: resolve-version
-        working-directory: tikmatrix-pro
         env:
+          TARGET: ios-script
           RAW_VERSION: ${{ inputs.version }}
           MIN_HOST: ${{ inputs.min_host_version }}
+          MIN_SAFE: ${{ inputs.min_safe_version }}
+          FILTER: ${{ inputs.packages }}
           PUBLISH_MANIFEST: ${{ inputs.publish_manifest }}
-        run: |
-          set -euo pipefail
-          REQ=$(echo "${RAW_VERSION:-auto}" | tr -d '[:space:]')
-          HOST_PREFIX="${MIN_HOST:-3.5.1}"
-          HOST_PREFIX="${HOST_PREFIX#v}"
-          if [[ "$REQ" == "auto" || -z "$REQ" ]]; then
-            if [[ "$PUBLISH_MANIFEST" == "false" ]]; then
-              VER="${HOST_PREFIX}.verify_${GITHUB_RUN_ID}"
-            else
-              VER="${HOST_PREFIX}.r$(date -u +%Y%m%d%H%M)_$(git rev-parse --short HEAD)"
-            fi
-          else
-            VER="${REQ#v}"
-          fi
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "Resolved iOS package version: ${VER}"
+          MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
+        working-directory: release-policy
+        run: node scripts/lib/script-release-version.mjs
 
       - name: Ensure zstd CLI is available
         run: |

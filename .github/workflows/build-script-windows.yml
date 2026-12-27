@@ -3,6 +3,10 @@ run-name: ${{ github.actor }} is building Script (Windows) 🚀
 on:
   workflow_call:
     inputs:
+      checked_attempt:
+        description: "Run attempt that performed the release preflight"
+        required: true
+        type: string
       version:
         description: "Version tag (e.g., v1.0.0)"
         required: true
@@ -60,6 +64,11 @@ jobs:
         target: [x86_64-pc-windows-msvc]
 
     steps:
+      - name: Require a fresh version check on retries
+        if: inputs.publish_manifest && inputs.checked_attempt != github.run_attempt
+        shell: bash
+        run: echo "::error::Dispatch a new script release to recheck the live versions"; exit 1
+
       - name: Checkout tikmatrix-pro private repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
