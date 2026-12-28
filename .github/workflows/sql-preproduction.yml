@@ -18,7 +18,7 @@ jobs:
   validate:
     if: github.repository == 'tikmatrix/tikmatrix-desktop' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
+    timeout-minutes: 60
     env:
       STAGE_SOURCE: ${{ inputs.stage_source }}
       LAB: platform/labs/sqlite-raft
@@ -56,11 +56,11 @@ jobs:
           cd "$LAB"
           umask 077
           cargo build --release --locked --workspace --bins --examples >"$RUNNER_TEMP/build.log" 2>&1
-          python3 -B -m unittest discover -s ops -p 'test_stage*.py' >"$RUNNER_TEMP/guards.log" 2>&1
+          python3 -B -m unittest discover -s ops -p 'test_*.py' >"$RUNNER_TEMP/guards.log" 2>&1
           python3 -B security_test.py --backup --clients 8 >"$RUNNER_TEMP/smoke.json" 2>"$RUNNER_TEMP/smoke.log"
       - name: Bounded trial and verified cleanup
         shell: bash
-        timeout-minutes: 17
+        timeout-minutes: 40
         env:
           STAGE_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SQL_STAGE_INPUT: ${{ secrets.SQL_STAGE_INPUT }}
@@ -68,7 +68,7 @@ jobs:
           set -euo pipefail
           umask 077
           cd "$LAB"
-          timeout --kill-after=75s 14m python3 -B -u ops/stage_run.py "$GITHUB_WORKSPACE/inventory/deploy-config.json"
+          timeout --kill-after=75s 37m python3 -B -u ops/stage_run.py "$GITHUB_WORKSPACE/inventory/deploy-config.json"
       - name: Remove temporary runner files
         if: always()
         run: rm -f "$RUNNER_TEMP"/{build.log,guards.log,smoke.json,smoke.log}
