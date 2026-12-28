@@ -137,7 +137,6 @@ on:
           - ""
           - backup-manage.sh
           - deploy-site.sh
-          - dqlite-lab.sh
           - fix-deploy-permissions.sh
           - health-check.sh
           - nginx-config.sh
@@ -172,7 +171,6 @@ permissions:
 jobs:
   # ── Shared setup: resolve target servers ──────────────────────────────────
   prepare:
-    if: inputs.operation != 'run-script' || inputs.script_name != 'dqlite-lab.sh'
     runs-on: ubuntu-latest
     outputs:
       servers: ${{ steps.get-servers.outputs.servers }}
@@ -765,53 +763,10 @@ jobs:
         if: always()
         run: rm -f ~/.ssh/deploy_key
 
-  # One bounded controller for all three test nodes. Never run the regular
-  # per-server, sudo script job for this task. No public artifacts.
-  dqlite-lab:
-    if: inputs.operation == 'run-script' && inputs.script_name == 'dqlite-lab.sh'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 22
-    concurrency:
-      group: isolated-dqlite-lab
-      cancel-in-progress: false
-    steps:
-      - name: Require all three nodes and fixed parameters
-        env:
-          SERVER: ${{ inputs.server }}
-          ARGS: ${{ inputs.script_args }}
-        run: test -z "$SERVER" && test -z "$ARGS"
-      - name: Checkout the controller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: tikmatrix/LinuxConfig
-          ref: main
-          token: ${{ secrets.REPO_TOKEN }}
-          persist-credentials: false
-          path: LinuxConfig
-      - name: Checkout only the synthetic test service
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: tikmatrix/tikmatrix-platform
-          ref: main
-          token: ${{ secrets.REPO_TOKEN }}
-          persist-credentials: false
-          path: platform
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /server/dqlite-lab/
-      - name: Build and test loopback workers without SSH access
-        run: bash LinuxConfig/shell/dqlite-lab.sh build
-      - name: Exercise isolated units and wait for teardown
-        env:
-          LAB_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        run: bash LinuxConfig/shell/dqlite-lab.sh exercise
-      - name: Erase ephemeral lab identities
-        if: always()
-        run: rm -rf -- "$RUNNER_TEMP/dqlite-lab"
-
   # ── Run Shell Script ──────────────────────────────────────────────────────
   run-script:
     needs: prepare
-    if: inputs.operation == 'run-script' && inputs.script_name != 'dqlite-lab.sh'
+    if: github.event.inputs.operation == 'run-script'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -988,7 +943,7 @@ jobs:
         run: rm -f ~/.ssh/deploy_key
 
   notify:
-    needs: [prepare, health-check, push-files, manage-backup, firewall, nginx-deploy-config, nginx-configure, run-script, dqlite-lab, renew-ssl, server-provision]
+    needs: [prepare, health-check, push-files, manage-backup, firewall, nginx-deploy-config, nginx-configure, run-script, renew-ssl, server-provision]
     if: always() && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
