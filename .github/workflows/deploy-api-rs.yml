@@ -231,6 +231,7 @@ jobs:
           CF_R2_SCRIPT_ACCESS_KEY_ID: ${{ secrets.R2_SCRIPT_ACCESS_KEY_ID }}
           CF_R2_SCRIPT_SECRET_ACCESS_KEY: ${{ secrets.R2_SCRIPT_SECRET_ACCESS_KEY }}
           ENV_PROD_FILE: tikmatrix-platform/server/src-rs/.env.prod
+          MANAGED_AI_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           SUPPORT_SENDER_TOKEN: ${{ secrets.SUPPORT_SENDER_TOKEN }}
           SUPPORT_CONTROL_BOT_TOKEN: ${{ secrets.SUPPORT_CONTROL_BOT_TOKEN }}
           SUPPORT_CONTROL_OWNER_ID: ${{ secrets.SUPPORT_CONTROL_OWNER_ID }}
@@ -306,6 +307,15 @@ jobs:
           # differs. The API writes it into users.last_node and the x-tm-node
           # response header (tikmatrix-pro#388): server-sgp -> NODE_ID=sgp.
           printf '\nNODE_ID=%s\n' "${SERVER_ID#server-}" >> .env.tmp
+          # Use the same Actions secret as the support agent. Only the gateway reads this variable.
+          if grep -Eq '^[[:space:]]*(export[[:space:]]+)?MANAGED_AI_OPENAI_API_KEY[[:space:]]*=' .env.tmp; then
+            echo "Remove duplicate managed OpenAI credential from the deployment template" >&2
+            exit 1
+          fi
+          if [[ -n "$MANAGED_AI_OPENAI_API_KEY" ]]; then
+            [[ "$MANAGED_AI_OPENAI_API_KEY" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo 'Invalid OpenAI secret format' >&2; exit 1; }
+            printf '\nMANAGED_AI_OPENAI_API_KEY=%s\n' "$MANAGED_AI_OPENAI_API_KEY" >> .env.tmp
+          fi
           # Dedicated sender credential is never committed or uploaded as an artifact.
           if [[ -n "$SUPPORT_SENDER_TOKEN" ]]; then
             [[ "$SUPPORT_SENDER_TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid sender token format' >&2; exit 1; }
