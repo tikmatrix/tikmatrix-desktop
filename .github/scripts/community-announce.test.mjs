@@ -403,3 +403,52 @@ test('formatTelegramHtml and formatDiscordPayload for VideoMagic release', () =>
     /videomagic VERSION must be x\.y\.z/,
   )
 })
+
+test('formatTelegramHtml, formatDiscordPayload, and DRY_RUN CLI for video announcements', () => {
+  const ann = buildAnnouncement({
+    kind: 'video',
+    title: 'Stock iPhone Automation Without Enterprise Signing or Jailbreak',
+    subtitle: 'TikMatrix on macOS (Plus+) · USB Mirroring + ESP32-S3 BLE HID',
+    notes: '- Browsers hit captcha loops\n- TikMatrix runs untouched stock iPhones',
+    timestamp: '2026-12-28T00:00:00.000Z',
+  })
+
+  const tg = formatTelegramHtml(ann)
+  assert.match(tg, /^🎬 <b>Stock iPhone Automation Without Enterprise Signing or Jailbreak<\/b>/)
+  assert.match(tg, /TikMatrix on macOS \(Plus\+\) · USB Mirroring \+ ESP32-S3 BLE HID/)
+  assert.doesNotMatch(tg, /What's new/)
+  assert.match(tg, /• Browsers hit captcha loops\n• TikMatrix runs untouched stock iPhones/)
+  assert.match(tg, /Website: https:\/\/tikmatrix\.com/)
+
+  const discord = formatDiscordPayload(ann)
+  assert.equal(discord.username, 'TikMatrix')
+  assert.equal(discord.embeds[0].color, 0xf7b500)
+  assert.equal(discord.embeds[0].footer.text, 'TikMatrix')
+  assert.doesNotMatch(discord.embeds[0].description, /\*\*What's new\*\*/)
+  assert.match(discord.embeds[0].description, /\[Website\]\(https:\/\/tikmatrix\.com\)/)
+
+  assert.throws(
+    () => buildAnnouncement({ kind: 'video', title: '', notes: 'test' }),
+    /video TITLE is required/,
+  )
+
+  const res = spawnSync(process.execPath, [SCRIPT_PATH], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      DRY_RUN: '1',
+      KIND: 'video',
+      VERSION: '',
+      TITLE: 'Stock iPhone Automation Without Enterprise Signing or Jailbreak',
+      SUBTITLE: 'TikMatrix on macOS (Plus+) · USB Mirroring + ESP32-S3 BLE HID',
+      NOTES: '- Browsers hit captcha loops and security checks\\n- Enterprise signing brings steep barriers and revoked certificates\\n- Jailbroken iPhones get flagged as modified systems\\n- TikMatrix drives untouched stock iPhones via USB mirroring + ESP32 Bluetooth HID native hardware input',
+      VIDEO_URL: 'https://github.com/tikmatrix/tikmatrix-desktop/releases/download/short-2026-12-28-iphone-evolution-media/tikmatrix-iphone-evolution-short-upload.mp4',
+    },
+  })
+  assert.equal(res.status, 0, res.stderr)
+  assert.match(res.stdout, /=== Telegram Preview ===/)
+  assert.match(res.stdout, /=== Discord Webhook Payload Preview ===/)
+  const capMatch = res.stdout.match(/Telegram caption length: (\d+)\/1024/)
+  assert.ok(capMatch, 'Expected Telegram caption length line')
+  assert.ok(Number(capMatch[1]) <= 1024, `Caption length ${capMatch[1]} exceeds 1024`)
+})

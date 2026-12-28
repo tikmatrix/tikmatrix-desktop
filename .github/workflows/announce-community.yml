@@ -13,10 +13,11 @@ on:
           - client
           - script
           - apk
+          - video
       version:
         description: "Release version (e.g. 1.0.0)"
-        required: true
-        default: "1.0.0"
+        required: false
+        default: ""
         type: string
       title:
         description: "Optional custom headline (used by browser announcements)"

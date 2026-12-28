@@ -61,6 +61,7 @@ const EMBED_COLORS = {
   script: 0x0ea5e9,
   'ios-script': 0x0ea5e9,
   apk: 0x10b981,
+  video: 0xf7b500,
 }
 const MASKMATRIX_SITE = 'https://mask.tikmatrix.com'
 const VIDEOMAGIC_SITE = 'https://v.tikmatrix.com'
@@ -304,7 +305,25 @@ export function buildAnnouncement({
     }
   }
 
-  throw new Error(`KIND must be client, browser, videomagic, script, ios-script or apk, got "${cleanKind}"`)
+  if (cleanKind === 'video') {
+    if (!customTitle) {
+      throw new Error('video TITLE is required')
+    }
+    return {
+      kind: 'video',
+      emoji: '🎬',
+      title: customTitle,
+      headingSuffix: '',
+      subtitle: customSubtitle,
+      platformLine: null,
+      notes: cleanNotes,
+      footerText: 'Explore TikMatrix on macOS:',
+      links: [{ label: 'Website', url: SITE }],
+      timestamp,
+    }
+  }
+
+  throw new Error(`KIND must be client, browser, videomagic, script, ios-script, apk or video, got "${cleanKind}"`)
 }
 
 export function formatTelegramHtml(announcement) {
@@ -312,7 +331,7 @@ export function formatTelegramHtml(announcement) {
   const noteLines = parsedNotes
     ? [
         '',
-        '<b>What\'s new</b>',
+        ...(announcement.kind === 'video' ? [] : ['<b>What\'s new</b>']),
         ...(parsedNotes.isBullets
           ? parsedNotes.items.map((item) => `• ${escHtml(item)}`)
           : [escHtml(parsedNotes.items[0])]),
@@ -335,7 +354,7 @@ export function formatDiscordPayload(announcement) {
   const noteLines = parsedNotes
     ? [
         '',
-        '**What\'s new**',
+        ...(announcement.kind === 'video' ? [] : ['**What\'s new**']),
         ...(parsedNotes.isBullets
           ? parsedNotes.items.map((item) => `• ${item}`)
           : [parsedNotes.items[0]]),
@@ -356,14 +375,16 @@ export function formatDiscordPayload(announcement) {
   const description = truncate(descriptionParts.join('\n').trim(), DISCORD_DESC_MAX)
 
   return {
-    username: 'TikMatrix Releases',
+    username: announcement.kind === 'video' ? 'TikMatrix' : 'TikMatrix Releases',
     allowed_mentions: { parse: [] },
     embeds: [
       {
         title: embedTitle,
         description,
         color: EMBED_COLORS[announcement.kind] ?? 0x4f46e5,
-        footer: { text: 'TikMatrix Official Release Announcements' },
+        footer: {
+          text: announcement.kind === 'video' ? 'TikMatrix' : 'TikMatrix Official Release Announcements',
+        },
         timestamp: announcement.timestamp,
       },
     ],
