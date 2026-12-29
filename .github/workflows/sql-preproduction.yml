@@ -55,9 +55,26 @@ jobs:
           set -euo pipefail
           cd "$LAB"
           umask 077
+          # The job is public. Expose only fixed stage labels, never raw test output.
+          echo "Checking release build"
           cargo build --release --locked --workspace --bins --examples >"$RUNNER_TEMP/build.log" 2>&1
+          echo "Checking trial safeguards"
           python3 -B -m unittest discover -s ops -p 'test_*.py' >"$RUNNER_TEMP/guards.log" 2>&1
-          python3 -B security_test.py --backup --clients 8 >"$RUNNER_TEMP/smoke.json" 2>"$RUNNER_TEMP/smoke.log"
+          echo "Checking isolated recovery"
+          if ! python3 -B security_test.py --backup --clients 8 >"$RUNNER_TEMP/smoke.json" 2>"$RUNNER_TEMP/smoke.log"; then
+            python3 -I -B - "$RUNNER_TEMP/smoke.json" <<'PYCODE'
+          import json, sys
+          try:
+              with open(sys.argv[1], "rb") as report:
+                  stage = json.load(report)["stage"]
+          except (OSError, KeyError, ValueError, TypeError):
+              stage = None
+          labels = ("bootstrap", "startup_guard", "tls", "authorization", "sdk", "reload_invalid",
+                    "rotate", "leader_failure", "quorum_loss", "cold_restart", "encrypted_recovery")
+          print("Isolated check failed during", stage if stage in labels else "unclassified stage")
+          PYCODE
+            exit 1
+          fi
       - name: Bounded trial and verified cleanup
         shell: bash
         timeout-minutes: 40
