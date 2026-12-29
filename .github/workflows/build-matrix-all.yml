@@ -58,7 +58,7 @@ on:
           - self-hosted
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: matrix-desktop-release
   cancel-in-progress: true
 
 permissions:
@@ -151,10 +151,8 @@ jobs:
     uses: ./.github/workflows/build-matrix-windows.yml
     with:
       version: ${{ needs.create-tag.outputs.version }}
-      branch: ${{ inputs.branch }}
+      branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
 
   build-matrix-macos:
@@ -165,8 +163,6 @@ jobs:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
@@ -176,23 +172,37 @@ jobs:
     uses: ./.github/workflows/build-matrix-linux.yml
     with:
       version: ${{ needs.create-tag.outputs.version }}
-      branch: ${{ inputs.branch }}
+      branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
+    secrets: inherit
+
+  publish-matrix:
+    needs: [prepare, create-tag, build-matrix-windows, build-matrix-macos, build-matrix-linux]
+    if: >-
+      !cancelled() && !failure() && needs.create-tag.result == 'success' &&
+      (inputs.platforms != 'all' && inputs.platforms != 'windows' || needs.build-matrix-windows.result == 'success') &&
+      (inputs.platforms != 'all' && inputs.platforms != 'macos' || needs.build-matrix-macos.result == 'success') &&
+      (inputs.platforms != 'all' && inputs.platforms != 'linux' || needs.build-matrix-linux.result == 'success')
+    uses: ./.github/workflows/publish-matrix.yml
+    with:
+      source_sha: ${{ needs.create-tag.outputs.source_sha }}
+      build_apps: ${{ needs.prepare.outputs.build_apps }}
+      platforms: ${{ inputs.platforms }}
       notes: ${{ inputs.notes }}
       gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
 
   desktop-retention:
-    needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, create-tag]
+    needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, publish-matrix, create-tag]
     if: >-
       always() && github.ref == 'refs/heads/main' && inputs.branch == 'main' &&
-      needs.create-tag.result == 'success' &&
+      needs.publish-matrix.result == 'success' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     uses: ./.github/workflows/desktop-retention.yml
     secrets: inherit
 
   notify:
-    needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, create-tag]
+    needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, publish-matrix, create-tag]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -204,7 +214,7 @@ jobs:
       # Public, customer-facing post; only when every build job succeeded.
       - name: Announce release to community channels
         id: community
-        if: ${{ inputs.announce_community && needs.create-tag.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        if: ${{ inputs.announce_community && needs.publish-matrix.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
         continue-on-error: true
         env:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

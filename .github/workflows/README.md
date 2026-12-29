@@ -16,24 +16,45 @@ prefix, so listing or pruning it is a single operation.
 
 ## Changing the desktop layout
 
-The desktop path is defined in one place, `scripts/release-paths.js` in the tikmatrix-pro
-and video-magic repos. These workflows call it as a CLI to fill in `destination-dir`, and
-the same module builds the URLs that `update-version.js` (updater) and
-`update-download-url.js` (website download button) register with the backend, so the upload
-target and the published URL cannot drift apart. `rewrite_version_in_url` in the server's
-`release_channel.rs` has to agree too: it serves the stable channel during a gray rollout by
-swapping the version in a stored URL, which now appears both in the directory and in the file
-name.
+The Matrix builders get the upload prefix from the product's
+`scripts/release-paths.js`. Keep the public URLs in
+[`publish-matrix.mjs`](../scripts/publish-matrix.mjs) and the server's
+`rewrite_version_in_url` in sync with that layout. The website selects a
+channel by replacing the version in both the directory and the filename.
 
 Artifacts published before 2026-09-04 sit flat at the bucket root and were not migrated.
 Their stored URLs still point there and keep working; only new releases use the layout above.
 
+## Publish Matrix desktop updates
+
+Both Matrix dispatch workflows share a concurrency group and pin Windows,
+macOS and Linux to the product commit resolved by the tag job. The builders
+upload files. Only [publish-matrix](publish-matrix.yml) registers releases,
+after all selected builds succeed. The updater uses one version for the
+whole brand, so each request must include Windows and the three Mac aliases
+together. The server continues to manage stable releases and gray rollout.
+
+Use `platforms=all` for new releases. A Windows or macOS repair also needs
+the other OS's signed updater for the same version and the Mac disk image.
+Linux-only runs update the website's Debian link and leave the automatic
+update manifest unchanged. Website links use separate API calls. Each
+brand has its own manifest, so a failure during registration can leave
+some brands published. Inspect the active versions before retrying.
+
+The publisher checks downloads for all selected brands before writing.
+After registration it reads back the active version, URLs and signatures.
+A mismatch after cache retries blocks the announcement and retention jobs.
+To rehearse against an existing release without writing anything, run
+
+```sh
+BUILD_APPS=all PLATFORMS=all GRAY=0 NOTES='Read-only verification' \
+  node .github/scripts/publish-matrix.mjs --check /path/to/product/src-tauri/tauri.conf.json
+```
+
 ## Retry a Matrix macOS release
 
-Both Matrix dispatch workflows pass the product commit selected by the tag job to
-[the macOS workflow](build-matrix-macos.yml). TikMatrix Pro, TikMatrix and
-IgMatrix each run an [independent chain](matrix-macos-brand.yml). Windows, Linux,
-VideoMagic and MaskMatrix keep their existing workflows.
+TikMatrix Pro, TikMatrix and IgMatrix each run an
+[independent macOS chain](matrix-macos-brand.yml).
 
 **Retry in the original Actions run.** Confirm the failed job, brand, version and
 source SHA. Check that no newer publication or other run is in progress for
@@ -51,7 +72,7 @@ starts another compile and may cancel a live release.
 | `package` | Restores the stapled app. Recreates the DMG and updater, then signs both. |
 | `notarize-dmg` | Restores the signed distribution files and submits only the DMG. |
 | `upload` | Checks the final files, uploads them and verifies their SHA-256 digests through the download service. |
-| `register` | Restores the same release and pinned writers, rechecking the downloads on a retry. Updates the version manifest and download link without another upload. |
+| `publish-matrix` | Fetches the uploaded files again and verifies the release from the pinned source configuration. Retry this job without recompiling or uploading. |
 
 A new attempt at a notarization job submits the signed input again. For an
 Apple rejection inspect the submission before retrying. If registration
@@ -75,7 +96,7 @@ under `ci/macos/v1/<repository-id>/<run-id>/<brand>/<source-sha>/<job>/<sha256>.
 Allow reads and writes there and deletion of completed checkpoints. No
 private app, certificate or source checkout belongs in public Actions artifacts.
 Each restore verifies the upstream digest before unpacking. If an input has
-expired, rerun its producer with its own intact input. A successful registration
+expired, rerun its producer with its own intact input. A successful upload
 retires the five exact keys for its chain. Failed or cancelled attempts can leave
 private objects for recovery.
 
@@ -94,8 +115,8 @@ skipped and deleted counts. If the schedule is interrupted, the next
 pass also covers missed days. A manual run with `apply` enabled uses the
 same age and scope checks. Avoid adding a bucket-wide expiration rule.
 
-Run `node --test .github/scripts/macos/*.test.mjs` and lint the five
-changed workflows with `actionlint` before changing these stages. Tests use
+Run `node --test .github/scripts/publish-matrix.test.mjs .github/scripts/macos/*.test.mjs`
+and lint the changed workflows with `actionlint` before changing these stages. Tests use
 temporary keys, simulated Apple commands and local storage. For the first
 authorized release, verify the live signing identity, both stapled tickets,
 the updater on both Mac architectures, the three remote file digests, the

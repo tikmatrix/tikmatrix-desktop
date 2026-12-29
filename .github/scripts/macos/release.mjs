@@ -175,6 +175,7 @@ export function verifyUpdate(key, record, bytes) {
   assert.match(comment, /^trusted comment: /)
   const trusted = Buffer.concat([sig.subarray(10), Buffer.from(comment.slice('trusted comment: '.length))])
   assert(verify(null, trusted, publicKey, Buffer.from(binding, 'base64')), 'Invalid updater comment')
+  return comment.slice('trusted comment: '.length)
 }
 
 export function distribution({ pubkey, dist, dmg, updater }) {
@@ -198,27 +199,6 @@ function checkRemote(ctx) {
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
-}
-
-function register(ctx) {
-  const { brand, name, src, source, updater, version, pubkey } = ctx
-  const { GRAY: gray, NOTES: notes, API_KEY: key } = process.env
-  assert(key && notes?.trim(), 'API key and release notes required')
-  assert.match(gray, /^(?:100|[1-9]?\d)$/)
-  assert.equal(productSha(src), source)
-  assert.equal(cfg(src).version, version)
-  assert.equal(cfg(src).plugins.updater.pubkey, pubkey)
-  distribution(ctx)
-  const folder = join(src, 'target/universal-apple-darwin/release/bundle/macos')
-  mkdirSync(folder, { recursive: true })
-  for (const suffix of ['', '.sig']) copyFileSync(updater + suffix, join(folder, name + '.app.tar.gz' + suffix))
-  const args = ['--platform=mac', '--app=' + brand, '--app-name=' + name]
-  // Historical writers print non-2xx status codes without exiting nonzero.
-  delete process.env.API_BASE_URL
-  const result = command('node', ['scripts/update-version.js', ...args, '--notes=' + notes,
-    '--gray-percentage=' + gray], { cwd: src })
-  assert.match(result.trimEnd().split('\n').at(-1), /^update_version_info: 2\d\d\b/, 'Manifest update not confirmed')
-  run('node', ['scripts/update-download-url.js', ...args], src)
 }
 
 export function main(task) {
@@ -256,8 +236,6 @@ export function main(task) {
       return output('prefix', ctx.prefix)
     case 'confirm-upload':
       return checkRemote(ctx)
-    case 'register':
-      return register(ctx)
     default:
       throw new Error('Unknown macOS stage')
   }

@@ -1,0 +1,56 @@
+name: Publish verified Matrix releases
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      build_apps:
+        type: string
+        required: true
+      platforms:
+        type: string
+        required: true
+      notes:
+        type: string
+        required: true
+      gray_percentage:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout publication tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/workflows
+      - name: Read version and updater key at the exact product commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+          path: product
+          sparse-checkout: src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - name: Test publication rules
+        run: node --test .github/scripts/publish-matrix.test.mjs
+      - name: Verify downloads and publish one complete manifest per brand
+        env:
+          BUILD_APPS: ${{ inputs.build_apps }}
+          PLATFORMS: ${{ inputs.platforms }}
+          NOTES: ${{ inputs.notes }}
+          GRAY: ${{ inputs.gray_percentage }}
+          MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
+          API_KEY: ${{ secrets.API_KEY }}
+        run: node .github/scripts/publish-matrix.mjs --publish product/src-tauri/tauri.conf.json

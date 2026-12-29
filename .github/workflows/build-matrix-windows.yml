@@ -8,24 +8,13 @@ on:
         required: true
         type: string
       branch:
-        description: "Branch to build from"
-        required: false
-        default: "main"
+        description: "Full product commit resolved by the tag job"
+        required: true
         type: string
       build_apps:
         description: "Apps to build"
         required: false
         default: "all"
-        type: string
-      notes:
-        description: "Release notes (English)"
-        required: false
-        default: ""
-        type: string
-      gray_percentage:
-        description: "Gray release percentage (0-100)"
-        required: false
-        default: "0"
         type: string
 
 permissions:
@@ -97,21 +86,6 @@ jobs:
           source-dir: ./tikmatrix-pro/target/release/bundle/msi
           destination-dir: ${{ env.R2_RELEASE_DIR }}
 
-      - name: Update version
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-version.js --platform=windows --app=tikmatrix.pro "--app-name=TikMatrix Pro" "--notes=${{ inputs.notes }}" --gray-percentage=${{ inputs.gray_percentage }}
-
-      - name: Update TikMatrix Pro download url
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-download-url.js --platform=windows --app=tikmatrix.pro --app-name='TikMatrix Pro'
 
   build-tikmatrix:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'tikmatrix' }}
@@ -179,21 +153,6 @@ jobs:
           source-dir: ./tikmatrix-pro/target/release/bundle/msi
           destination-dir: ${{ env.R2_RELEASE_DIR }}
 
-      - name: Update TikMatrix version
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-version.js --platform=windows --app=tikmatrix --app-name=TikMatrix "--notes=${{ inputs.notes }}" --gray-percentage=${{ inputs.gray_percentage }}
-
-      - name: Update TikMatrix download url
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-download-url.js --platform=windows --app=tikmatrix --app-name=TikMatrix
 
   build-igmatrix:
     if: ${{ inputs.build_apps == 'all' || inputs.build_apps == 'igmatrix' }}
@@ -260,19 +219,3 @@ jobs:
           r2-bucket: matrix
           source-dir: ./tikmatrix-pro/target/release/bundle/msi
           destination-dir: ${{ env.R2_RELEASE_DIR }}
-
-      - name: Update IgMatrix version
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-version.js --platform=windows --app=igmatrix --app-name=IgMatrix "--notes=${{ inputs.notes }}" --gray-percentage=${{ inputs.gray_percentage }}
-
-      - name: Update IgMatrix download url
-        env:
-          TIKMATRIX_API_KEY: ${{ secrets.TIKMATRIX_API_KEY }}
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          cd tikmatrix-pro
-          node ./scripts/update-download-url.js --platform=windows --app=igmatrix --app-name=IgMatrix

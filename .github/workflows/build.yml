@@ -64,7 +64,7 @@ on:
           - self-hosted
 
 concurrency:
-  group: ${{ inputs.product == 'Script' && 'android-script-release' || format('{0}-{1}', github.workflow, github.ref) }}
+  group: ${{ inputs.product == 'Script' && 'android-script-release' || inputs.product == 'TikMatrix' && 'matrix-desktop-release' || format('{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: ${{ inputs.product != 'Script' }}
 
 permissions:
@@ -180,10 +180,8 @@ jobs:
     uses: ./.github/workflows/build-matrix-windows.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
-      branch: ${{ inputs.branch }}
+      branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
 
   matrix-macos:
@@ -194,8 +192,6 @@ jobs:
       version: ${{ needs.resolve.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
@@ -205,8 +201,22 @@ jobs:
     uses: ./.github/workflows/build-matrix-linux.yml
     with:
       version: ${{ needs.resolve.outputs.version }}
-      branch: ${{ inputs.branch }}
+      branch: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
+    secrets: inherit
+
+  publish-matrix:
+    needs: [resolve, create-tag, matrix-windows, matrix-macos, matrix-linux]
+    if: >-
+      !cancelled() && !failure() && inputs.product == 'TikMatrix' && needs.create-tag.result == 'success' &&
+      (inputs.platforms != 'all' && inputs.platforms != 'windows' || needs.matrix-windows.result == 'success') &&
+      (inputs.platforms != 'all' && inputs.platforms != 'macos' || needs.matrix-macos.result == 'success') &&
+      (inputs.platforms != 'all' && inputs.platforms != 'linux' || needs.matrix-linux.result == 'success')
+    uses: ./.github/workflows/publish-matrix.yml
+    with:
+      source_sha: ${{ needs.create-tag.outputs.source_sha }}
+      build_apps: ${{ needs.resolve.outputs.build_apps }}
+      platforms: ${{ inputs.platforms }}
       notes: ${{ inputs.notes }}
       gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit
@@ -289,7 +299,7 @@ jobs:
     secrets: inherit
 
   notify:
-    needs: [resolve, matrix-windows, matrix-macos, matrix-linux, script-windows, script-macos, script-linux, videomagic-windows, videomagic-macos, videomagic-linux, apk]
+    needs: [resolve, matrix-windows, matrix-macos, matrix-linux, publish-matrix, script-windows, script-macos, script-linux, videomagic-windows, videomagic-macos, videomagic-linux, apk]
     if: always()
     runs-on: ubuntu-latest
     steps:

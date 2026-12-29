@@ -16,16 +16,6 @@ on:
         required: false
         default: "all"
         type: string
-      notes:
-        description: "Release notes (English)"
-        required: false
-        default: ""
-        type: string
-      gray_percentage:
-        description: "Gray release percentage (0-100)"
-        required: false
-        default: "0"
-        type: string
       macos_runner:
         description: "macOS runner pool ('github-hosted' or 'self-hosted')"
         required: false
@@ -45,8 +35,6 @@ jobs:
     with:
       brand: tikmatrix.pro
       source_sha: ${{ inputs.branch }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
@@ -56,8 +44,6 @@ jobs:
     with:
       brand: tikmatrix
       source_sha: ${{ inputs.branch }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
@@ -67,7 +53,5 @@ jobs:
     with:
       brand: igmatrix
       source_sha: ${{ inputs.branch }}
-      notes: ${{ inputs.notes }}
-      gray_percentage: ${{ inputs.gray_percentage }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit

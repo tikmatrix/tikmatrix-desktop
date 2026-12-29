@@ -8,7 +8,7 @@ import { command, context, output, sha } from './common.mjs'
 
 export const previous = {
   'sign-app': 'compile', 'notarize-app': 'sign-app', package: 'notarize-app',
-  'notarize-dmg': 'package', upload: 'notarize-dmg', register: 'notarize-dmg'
+  'notarize-dmg': 'package', upload: 'notarize-dmg'
 }
 const producers = new Set(Object.values(previous))
 
@@ -65,7 +65,7 @@ function main(mode) {
   const { dir } = context()
   const stage = process.env.MACOS_STAGE
   if (mode === 'retire') {
-    assert.equal(stage, 'register')
+    assert.equal(stage, 'retire')
     const jobs = JSON.parse(process.env.DIGESTS)
     const keys = retirementKeys(jobs)
     for (const key of keys) transfer('DELETE', key)

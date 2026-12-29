@@ -205,12 +205,9 @@ test('rejected app notarization cannot staple or publish. Retrying accepts the s
 
 function readyFixture(t) {
   const kit = fixture(t)
-  const { root, dir, tool } = kit
+  const { dir } = kit
   const target = join(dir, 'release')
-  const product = join(root, 'tikmatrix-pro')
   mkdirSync(target, { recursive: true })
-  mkdirSync(join(product, 'scripts'), { recursive: true })
-  mkdirSync(join(product, 'src-tauri'))
   const { key: pubkey, text, wrap, payload } = signedUpdate()
   const record = wrap(text)
   const prefix = join(target, 'TikMatrix Pro_1.2.3_universal')
@@ -221,9 +218,7 @@ function readyFixture(t) {
     brand: base.BRAND, source: base.SOURCE_SHA, core: 'b'.repeat(40), pubkey,
     version: '1.2.3', cli: '2.11.4', prefix: 'desktop/tikmatrix.pro/1.2.3'
   }))
-  writeFileSync(join(product, 'src-tauri/tauri.conf.json'), JSON.stringify({ version: '1.2.3', plugins: { updater: { pubkey } } }))
-  tool('git', 'echo "$SOURCE_SHA"')
-  return { ...kit, product, target }
+  return { ...kit, target }
 }
 
 test('an upload retry uses the same three files and rejects unrecognized files', t => {
@@ -248,28 +243,6 @@ test('an upload retry uses the same three files and rejects unrecognized files',
   assert.notEqual(confirm('').status, 0)
 })
 
-test('registration fails closed on HTTP error and passes literal notes without shell evaluation', t => {
-  const { execute, product } = readyFixture(t)
-  writeFileSync(join(product, 'scripts/update-version.js'), [
-    "const fs = require('node:fs')",
-    "if (!process.argv.includes('--notes=' + process.env.NOTES)) process.exit(1)",
-    "if (!fs.existsSync('target/universal-apple-darwin/release/bundle/macos/TikMatrix Pro.app.tar.gz.sig')) process.exit(1)",
-    "console.log('update_version_info: ' + process.env.HTTP_CODE + ' status')"
-  ].join('\n'))
-  writeFileSync(join(product, 'scripts/update-download-url.js'), "console.log('registered')")
-  const update = (code, gray) => execute('release.mjs', 'register', {
-    NOTES: 'line one\n"a" $(exit 99) & b', HTTP_CODE: code, GRAY: gray, API_KEY: 'fake'
-  })
-  const failed = update('503', '0')
-  assert.notEqual(failed.status, 0)
-  assert.match(failed.stderr, /Manifest update not confirmed/)
-  assert.doesNotMatch(failed.stdout, /registered/)
-  assert.notEqual(update('200', '101').status, 0)
-  const good = update('200', '10')
-  assert.equal(good.status, 0, good.stderr)
-  assert.match(good.stdout, /registered/)
-})
-
 test('workflow routes each brand to the same isolated dependency graph', () => {
   const stages = readFileSync(script('../../workflows/matrix-macos-brand.yml'), 'utf8')
   const wrapper = readFileSync(script('../../workflows/build-matrix-macos.yml'), 'utf8')
@@ -280,11 +253,11 @@ test('workflow routes each brand to the same isolated dependency graph', () => {
     assert(body.includes('needs.' + producer + '.outputs.digest'))
     assert(body.includes('*restore') || body.includes('&restore'))
     assert(!body.includes('rust-toolchain'))
-    if (job !== 'register') assert(body.includes('needs: ' + producer + '\n'))
+    assert(body.includes('needs: ' + producer + '\n'))
   }
   assert(stages.includes('MACOS_STAGE: compile\n'))
-  const register = stages.split('\n  register:\n')[1]
-  assert.match(register, /if: github.run_attempt != '1'[\s\S]+confirm-upload[\s\S]+release.mjs" register/)
+  assert.match(stages, /  retire:\n    needs: \[compile, sign-app, notarize-app, package, notarize-dmg, upload\][\s\S]+checkpoint.mjs" retire/)
+  assert.doesNotMatch(stages, /release.mjs" register/)
   assert.equal(stages.match(/rust-toolchain@/g).length, 1)
   assert.equal(stages.match(/r2-bucket: matrix/g).length, 1)
   assert(!stages.includes('actions/upload-artifact'))

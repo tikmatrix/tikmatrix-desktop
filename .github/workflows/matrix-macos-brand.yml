@@ -11,12 +11,6 @@ on:
       macos_runner:
         type: string
         required: true
-      notes:
-        type: string
-        required: true
-      gray_percentage:
-        type: string
-        required: true
 
 permissions:
   contents: read
@@ -213,38 +207,14 @@ jobs:
         run: node "$MAC/release.mjs" confirm-upload
       - *clean
 
-  register:
+  retire:
     needs: [compile, sign-app, notarize-app, package, notarize-dmg, upload]
     runs-on: ubuntu-latest
     env:
-      MACOS_STAGE: register
-      INPUT_DIGEST: ${{ needs.notarize-dmg.outputs.digest }}
+      MACOS_STAGE: retire
     steps:
       - *tools
       - *node
-      - *restore
-      - name: Recheck published bytes before a registration retry
-        if: github.run_attempt != '1'
-        run: node "$MAC/release.mjs" confirm-upload
-      - name: Checkout pinned manifest writers
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: tikmatrix/tikmatrix-pro
-          token: ${{ secrets.REPO_TOKEN }}
-          ref: ${{ inputs.source_sha }}
-          path: tikmatrix-pro
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            src-tauri/tauri.conf.json
-            package.json
-          sparse-checkout-cone-mode: false
-      - name: Update version manifest and download link
-        env:
-          API_KEY: ${{ secrets.API_KEY }}
-          NOTES: ${{ inputs.notes }}
-          GRAY: ${{ inputs.gray_percentage }}
-        run: node "$MAC/release.mjs" register
       - name: Retire this successful chain's private checkpoints
         continue-on-error: true
         env:
@@ -253,4 +223,3 @@ jobs:
           R2_SECRET: ${{ secrets.R2_SCRIPT_SECRET_ACCESS_KEY }}
           DIGESTS: ${{ toJSON(needs) }}
         run: node "$MAC/checkpoint.mjs" retire
-      - *clean
