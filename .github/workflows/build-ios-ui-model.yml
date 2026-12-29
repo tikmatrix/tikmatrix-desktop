@@ -1,0 +1,71 @@
+name: Stage or release iOS UI model
+on:
+  workflow_dispatch:
+    inputs:
+      publish_manifest:
+        description: "Publish signed weights and update the v1 pointer after verification"
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-ui-model-v1
+  cancel-in-progress: false
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: https://api.tikmatrix.com/front-api/release/models/ios-ui/v1
+    steps:
+      - name: Check out trusted model and packaging tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          ref: main
+          token: ${{ secrets.REPO_TOKEN }}
+          persist-credentials: false
+      - name: Validate weights and test packaging with ephemeral keys
+        run: |
+          git rev-parse HEAD
+          node scripts/package-ios-ui-model.mjs trial --check
+      - name: Sign model
+        if: ${{ inputs.publish_manifest }}
+        env:
+          SCRIPT_PACKAGE_SIGNING_KEY: ${{ secrets.SCRIPT_PACKAGE_SIGNING_KEY }}
+          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
+        run: node scripts/package-ios-ui-model.mjs bundle --sign
+      - name: Upload immutable weights
+        if: ${{ inputs.publish_manifest }}
+        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          r2-bucket: matrix
+          source-dir: bundle/payload
+          destination-dir: models/ios-ui/v1
+      - name: Verify served model before switching clients
+        if: ${{ inputs.publish_manifest }}
+        run: |
+          SHA=$(node -p 'require("./bundle/pointer/latest.json").sha256')
+          curl -fsS --retry 3 "$BASE/$SHA.weights" -o served.weights
+          cmp "bundle/payload/$SHA.weights" served.weights
+      - name: Publish signed manifest last
+        if: ${{ inputs.publish_manifest }}
+        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          r2-bucket: matrix
+          source-dir: bundle/pointer
+          destination-dir: models/ios-ui/v1
+      - name: Verify served manifest
+        if: ${{ inputs.publish_manifest }}
+        run: |
+          curl -fsS --retry 3 "$BASE/latest.json" -o served.json
+          cmp bundle/pointer/latest.json served.json
