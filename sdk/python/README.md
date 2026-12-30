@@ -4,7 +4,7 @@ Write automation in any language and drive your phones through TikMatrix's local
 HTTP API. This directory holds the Python client; the API itself is plain JSON
 over HTTP, so any language works.
 
-Requires a **Pro plan or higher**.
+Requires **Plus or Max**.
 
 Full guide: <https://tikmatrix.com/docs/api/custom-script>. What follows is
 the short version, kept next to the code it describes.
@@ -69,7 +69,7 @@ the phone is busy, so the queue will not dispatch a task to it and the agent
 watchdog will not restart the UIAutomator agent underneath you.
 
 A lease also consumes one device slot from your plan — the same pool built-in
-tasks draw from. A Pro plan with 20 devices can drive 20 phones concurrently,
+tasks draw from. A Plus plan with 20 devices can drive 20 phones concurrently,
 whether through tasks, scripts, or a mix.
 
 Leases expire (default 120s) and the SDK renews them on a background thread, so

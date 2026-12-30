@@ -1,8 +1,18 @@
 # TikMatrix
 
-TikMatrix is a desktop app that automates TikTok and Instagram on connected
-Android phones — multi-account management, bulk posting, follower and DM
-automation, and task scheduling across a whole device farm.
+TikMatrix manages existing TikTok accounts. IgMatrix covers Instagram.
+**TikMatrix Pro** brings TikTok, Instagram, Threads, Facebook and YouTube
+Shorts into one desktop app with a shared device quota. See the
+[platform and task matrix](https://tikmatrix.com/docs/overview#platform-support-matrix)
+for the supported tasks on each OS.
+
+- **Android** works on Windows, macOS and Linux. Connect your own phones or compatible cloud devices.
+- **iPhone on Mac (beta)** supports free USB screen preview on macOS 13 or later.
+  Control and automation require Plus or Max and one Waveshare ESP32-S3-Zero per iPhone.
+  No jailbreak is needed. [Setup guide](https://tikmatrix.com/docs/tutorial-basics/ios-macos-setup) · [Video demo](https://www.youtube.com/watch?v=-y2JqrnKSNg)
+- **Subscriptions** cover software. You supply the hardware, cloud rentals and accounts.
+  TikMatrix does not create accounts. Starter runs automation on up to five devices at once,
+  Plus on 20, and Max has no plan limit on concurrency. [Compare plans](https://tikmatrix.com/pricing)
 
 - Website: <https://www.tikmatrix.com>
 - Documentation: <https://tikmatrix.com/docs/intro>
@@ -40,7 +50,7 @@ Start at [`sdk/python/README.md`](sdk/python/README.md), or read the full guide
 at <https://tikmatrix.com/docs/api/custom-script>. The API is plain JSON over
 HTTP, so the Python client is a convenience, not a requirement.
 
-Custom scripts require a Pro plan or higher.
+Custom scripts require Plus or Max.
 
 ## License
 
