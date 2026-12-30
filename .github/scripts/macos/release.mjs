@@ -3,6 +3,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { put } from './r2-upload.mjs'
 import { command, context, output, retry, sha } from './common.mjs'
 
 const tools = dirname(fileURLToPath(import.meta.url))
@@ -234,6 +235,12 @@ export function main(task) {
       distribution(ctx)
       signedDmg(ctx, true)
       return output('prefix', ctx.prefix)
+    case 'upload-local':
+      for (const file of distribution(ctx)) {
+        const key = ctx.prefix + '/' + basename(file)
+        if (!put({ bucket: 'matrix', key, file, digest: sha(file) })) return
+      }
+      return output('uploaded', 'true')
     case 'confirm-upload':
       return checkRemote(ctx)
     default:

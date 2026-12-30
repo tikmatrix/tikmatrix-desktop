@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { put } from './r2-upload.mjs'
 import { command, context, output, sha } from './common.mjs'
 
 export const previous = {
@@ -20,6 +21,7 @@ export function objectKey(stage, digest, env = process.env) {
 }
 
 function transfer(op, key, file, digest) {
+  if (op === 'PUT' && put({ bucket: 'tikmatrix-private', key, file, digest })) return
   const { R2_ACCOUNT: account, R2_ACCESS: access, R2_SECRET: secret } = process.env
   if (!/^[a-f0-9]{32}$/i.test(account ?? '') ||
       ![access, secret].every(x => x && /^[a-zA-Z0-9+/=_-]+$/.test(x))) {

@@ -309,3 +309,16 @@ test('only exact digests from five successful jobs in this run can be retired', 
   jobs.upload.result = 'failure'
   assert.throws(() => retirementKeys(jobs, base))
 })
+
+test('local upload verifies distribution and leaves the original action enabled without a proxy', t => {
+  const { tool, execute, target, root } = readyFixture(t)
+  tool('curl', 'exit 91')
+  const r = execute('release.mjs', 'upload-local', { MACOS_RUNNER: 'github-hosted', RUNNER_OS: 'macOS' })
+  assert.equal(r.status, 0, r.stderr)
+  assert(!readdirSync(root).includes('out'))
+  writeFileSync(join(target, 'extra'), 'old')
+  assert.notEqual(execute('release.mjs', 'upload-local').status, 0)
+  const workflow = readFileSync(script('../../workflows/matrix-macos-brand.yml'), 'utf8')
+  assert.match(workflow, /MACOS_RUNNER: \$\{\{ inputs.macos_runner \}\}/)
+  assert.match(workflow, /release.mjs" verify[\s\S]*id: local_upload[\s\S]*release.mjs" upload-local[\s\S]*if: steps.local_upload.outputs.uploaded != 'true'[\s\S]*release.mjs" confirm-upload/)
+})
