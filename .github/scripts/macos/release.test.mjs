@@ -104,7 +104,8 @@ test('timestamp outage retries codesign only and removes temporary credentials',
   const { root, env, tool } = fixture(t)
   tool('security', [
     'case "$1" in',
-    ' find-identity) echo \'"Fixture Identity"\' ;;',
+    ' list-keychains) if [[ $# -eq 3 ]]; then echo \'    "/tmp/Existing Login.keychain-db"\'; else echo "$#|$5|${6:-}" >>search; fi ;;',
+    ' find-identity) echo \' 1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Fixture Identity"\' ;;',
     ' delete-keychain) echo cleanup >>record ;;',
     'esac'
   ].join('\n'))
@@ -125,9 +126,14 @@ test('timestamp outage retries codesign only and removes temporary credentials',
   assert.equal(calls.length, 3)
   assert.equal(calls[0], calls[1])
   assert.match(calls[0], /--timestamp .*--options runtime --entitlements/)
+  assert.match(calls[0], /--sign A{40} /)
+  const search = () => readFileSync(join(root, 'search'), 'utf8').trim().split('\n')
+  assert.match(search()[0], /^6\|.*developer\.keychain-db\|.*Existing Login.keychain-db$/)
+  assert.equal(search()[1], '5|/tmp/Existing Login.keychain-db|')
   assert.equal(calls[2], 'cleanup')
   tool('codesign', 'echo bad >>record; echo "invalid identity" >&2; exit 1')
   assert.equal(signApp().status, 1)
+  assert.equal(search()[3], search()[1])
   assert.equal(readFileSync(join(root, 'record'), 'utf8').split('bad').length, 2)
   assert.deepEqual(readdirSync(join(root, 'test-temp')), [])
 })
@@ -136,6 +142,30 @@ test('transient retries end at the limit', () => {
   let attempts = 0
   assert.throws(() => retry('temporary', () => { attempts++; throw new Error('bad') }, 3, () => {}))
   assert.equal(attempts, 3)
+})
+
+test('missing or ambiguous certificate never signs and restores an empty search list', t => {
+  const { root, env, tool } = fixture(t)
+  tool('security', [
+    'case "$1" in',
+    ' list-keychains) if [[ $# -gt 3 ]]; then echo "$#" >>counts; fi ;;',
+    ' find-identity) for item in 1 2; do echo \' 1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Duplicate"\'; done ;;',
+    'esac'
+  ].join('\n'))
+  tool('codesign', 'touch unexpected')
+  for (const identity of ['Missing', 'Duplicate']) {
+    const result = spawnSync('/bin/bash', [script('sign.sh'), 'Test.dmg'], {
+      cwd: root, encoding: 'utf8', env: {
+        ...env, APPLE_CERTIFICATE: 'dGVzdA==', APPLE_CERTIFICATE_PASSWORD: 'dummy',
+        APPLE_SIGNING_IDENTITY: identity
+      }
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Expected one valid signing identity/)
+    assert.equal(readdirSync(root).includes('unexpected'), false)
+  }
+  assert.equal(readFileSync(join(root, 'counts'), 'utf8'), '5\n4\n5\n4\n')
+  assert.deepEqual(readdirSync(join(root, 'test-temp')), [])
 })
 
 function signedUpdate() {
