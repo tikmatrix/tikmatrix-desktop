@@ -83,7 +83,7 @@ test('failed stage restores identical input on a fresh runner without a compile.
   rmSync(join(dir, 'private.p8'))
   const saved = checkpoint('save', 'compile')
   assert.equal(saved.status, 0, saved.stderr)
-  const digest = readFileSync(join(root, 'out'), 'utf8').trim().split('=')[1]
+  const digest = readFileSync(join(root, 'out'), 'utf8').match(/^digest=(.+)$/m)[1]
   for (let n = 0; n < 2; n++) {
     rmSync(dir, { recursive: true })
     const restored = checkpoint('restore', 'sign-app', digest)
@@ -290,7 +290,8 @@ test('workflow routes each brand to the same isolated dependency graph', () => {
   assert.doesNotMatch(stages, /release.mjs" register/)
   assert.equal(stages.match(/rust-toolchain@/g).length, 1)
   assert.equal(stages.match(/r2-bucket: matrix/g).length, 1)
-  assert(!stages.includes('actions/upload-artifact'))
+  assert.equal(stages.match(/actions\/upload-artifact/g).length, 1)
+  assert.match(stages, /actions\/upload-artifact[^]+?path: \$\{\{ runner.temp \}\}\/proof.json/)
 })
 
 test('only exact digests from five successful jobs in this run can be retired', () => {
@@ -321,4 +322,67 @@ test('local upload verifies distribution and leaves the original action enabled 
   const workflow = readFileSync(script('../../workflows/matrix-macos-brand.yml'), 'utf8')
   assert.match(workflow, /MACOS_RUNNER: \$\{\{ inputs.macos_runner \}\}/)
   assert.match(workflow, /release.mjs" verify[\s\S]*id: local_upload[\s\S]*release.mjs" upload-local[\s\S]*if: steps.local_upload.outputs.uploaded != 'true'[\s\S]*release.mjs" confirm-upload/)
+})
+
+test('full dedicated Mac chain makes two PUTs, verifies local restores and recovers from remote backups', t => {
+  const { root, dir, tool, execute } = fixture(t)
+  tool('curl', [
+    'read -r auth',
+    'while (($#)); do',
+    ' case "$1" in',
+    '  --output) dest="$2";shift;;',
+    '  --upload-file) src="$2";shift;;',
+    '  --request) operation="$2";shift;;',
+    '  https://*.r2.cloudflarestorage.com/tikmatrix-private/ci/macos/*) file="store/$(basename "$1")";;',
+    ' esac; shift',
+    'done',
+    'echo "$operation" >> calls',
+    'case "$operation" in PUT) cp "$src" "$file";; GET) cp "$file" "$dest";; *) exit 1;; esac',
+    'printf 200'
+  ].join('\n'))
+  const env = { HOME: root, RUNNER_OS: 'macOS', MACOS_RUNNER: 'self-hosted', LOCAL_CHECKPOINTS: 'true',
+    R2_ACCOUNT: 'a'.repeat(32), R2_ACCESS: 'test', R2_SECRET: 'fake-secret' }
+  const cache = join(root, 'Library/Caches/tikmatrix-mac-checkpoints-v1')
+  const call = (mode, stage, extra) => execute('checkpoint.mjs', mode, { ...env, MACOS_STAGE: stage, ...extra })
+  const ok = r => assert.equal(r.status, 0, r.stderr)
+  const jobs = { upload: { result: 'success' } }
+  const app = join(dir, 'TikMatrix Pro.app')
+  mkdirSync(app, { recursive: true })
+  writeFileSync(join(dir, 'entitlements.plist'), 'plist')
+  for (const [child, stage] of Object.entries(previous)) {
+    if (stage === 'package') {
+      rmSync(dir, { recursive: true })
+      mkdirSync(join(dir, 'release'), { recursive: true })
+    }
+    writeFileSync(join(dir, 'meta.json'), stage)
+    rmSync(join(root, 'out'), { force: true })
+    ok(call('save', stage))
+    const outputs = Object.fromEntries(readFileSync(join(root,'out'),'utf8').trim().split('\n').map(s => s.split('=')))
+    jobs[stage] = { result: 'success', outputs }
+    const { digest, storage } = outputs
+    const input = { INPUT_DIGEST: digest, INPUT_STORAGE: storage }
+    rmSync(dir, { recursive: true })
+    const cached = join(cache, readdirSync(cache).find(f => f.endsWith(digest + '.tar.gz')))
+    if (stage === 'sign-app') {
+      const good = readFileSync(cached)
+      writeFileSync(cached, 'bad')
+      assert.match(call('restore', child, input).stderr, /Re-run producer job: sign-app/)
+      writeFileSync(cached, good)
+      for (const changed of [{ GITHUB_RUN_ID: '200' }, { SOURCE_SHA: 'e'.repeat(40) }, { BRAND: 'igmatrix' }])
+        assert.notEqual(call('restore', child, { ...input, ...changed }).status, 0)
+    }
+    ok(call('restore', child, input))
+    assert.equal(readFileSync(join(dir, 'meta.json'), 'utf8'), stage)
+    if (stage === 'notarize-dmg') {
+      assert.deepEqual(readFileSync(join(root,'calls'),'utf8').trim().split('\n'), ['PUT','PUT'])
+      writeFileSync(cached, 'broken')
+      rmSync(dir, { recursive: true })
+      ok(call('restore', child, input))
+      assert.equal(readFileSync(join(dir,'meta.json'),'utf8'), stage)
+    }
+  }
+  assert.equal(retirementKeys(jobs, base).length, 2)
+  ok(call('clean', 'upload'))
+  assert.deepEqual(readdirSync(cache), [])
+  assert.deepEqual(readFileSync(join(root,'calls'),'utf8').trim().split('\n'), ['PUT','PUT','GET'])
 })

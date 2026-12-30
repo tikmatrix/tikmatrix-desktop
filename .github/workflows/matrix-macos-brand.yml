@@ -2,6 +2,12 @@ name: Matrix macOS brand release
 on:
   workflow_call:
     inputs:
+      local_checkpoints:
+        type: boolean
+        default: false
+      core_sha:
+        type: string
+        required: true
       brand:
         type: string
         required: true
@@ -19,6 +25,7 @@ env:
   BRAND: ${{ inputs.brand }}
   SOURCE_SHA: ${{ inputs.source_sha }}
   MACOSX_DEPLOYMENT_TARGET: "12.0"
+  LOCAL_CHECKPOINTS: ${{ inputs.local_checkpoints }}
   MACOS_RUNNER: ${{ inputs.macos_runner }}
   MAC: ci/.github/scripts/macos
 
@@ -31,6 +38,7 @@ jobs:
       MACOS_STAGE: compile
     outputs: &digest
       digest: ${{ steps.save.outputs.digest }}
+      storage: ${{ steps.save.outputs.storage }}
     steps:
       - name: Check release prerequisites before compiling
         env:
@@ -52,7 +60,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts/macos
+          sparse-checkout: .github/scripts
           path: ci
       - &node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -73,7 +81,7 @@ jobs:
         with:
           repository: tikmatrix/tikmatrix-mcp-core
           token: ${{ secrets.REPO_TOKEN }}
-          ref: main
+          ref: ${{ inputs.core_sha }}
           path: tikmatrix-mcp-core
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
@@ -105,6 +113,7 @@ jobs:
     env:
       MACOS_STAGE: sign-app
       INPUT_DIGEST: ${{ needs.compile.outputs.digest }}
+      INPUT_STORAGE: ${{ needs.compile.outputs.storage }}
     steps:
       - *tools
       - *node
@@ -128,6 +137,7 @@ jobs:
     env:
       MACOS_STAGE: notarize-app
       INPUT_DIGEST: ${{ needs.sign-app.outputs.digest }}
+      INPUT_STORAGE: ${{ needs.sign-app.outputs.storage }}
     steps:
       - *tools
       - *node
@@ -148,6 +158,7 @@ jobs:
     env:
       MACOS_STAGE: package
       INPUT_DIGEST: ${{ needs.notarize-app.outputs.digest }}
+      INPUT_STORAGE: ${{ needs.notarize-app.outputs.storage }}
     steps:
       - *tools
       - *node
@@ -172,6 +183,7 @@ jobs:
     env:
       MACOS_STAGE: notarize-dmg
       INPUT_DIGEST: ${{ needs.package.outputs.digest }}
+      INPUT_STORAGE: ${{ needs.package.outputs.storage }}
     steps:
       - *tools
       - *node
@@ -188,6 +200,7 @@ jobs:
     env:
       MACOS_STAGE: upload
       INPUT_DIGEST: ${{ needs.notarize-dmg.outputs.digest }}
+      INPUT_STORAGE: ${{ needs.notarize-dmg.outputs.storage }}
     steps:
       - *tools
       - *node
@@ -215,6 +228,26 @@ jobs:
           destination-dir: ${{ steps.verify.outputs.prefix }}
       - name: Check uploaded bytes before registering the release
         run: node "$MAC/release.mjs" confirm-upload
+      - name: Record verified release file digests
+        id: proof
+        env:
+          PLATFORM: macos
+          RELEASE_DIR: ./ci/.mac-stage/release
+          R2_RELEASE_DIR: ${{ steps.verify.outputs.prefix }}
+          CORE_SHA: ${{ inputs.core_sha }}
+        run: node ci/.github/scripts/matrix-resume.mjs record
+      - name: Save only the release receipt
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: matrix-proof-macos-${{ steps.proof.outputs.brand }}
+          path: ${{ runner.temp }}/proof.json
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      - name: Clear successful local checkpoints
+        if: inputs.local_checkpoints
+        run: node "$MAC/checkpoint.mjs" clean
       - *clean
 
   retire:

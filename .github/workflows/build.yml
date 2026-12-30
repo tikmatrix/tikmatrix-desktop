@@ -142,6 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.product.outputs.commit }}
+      core_sha: ${{ steps.core.outputs.sha }}
     steps:
       - name: Checkout tikmatrix-pro
         id: product
@@ -159,6 +160,16 @@ jobs:
           repository: tikmatrix/video-magic
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
+
+      - name: Pin the shared core for all Matrix builds
+        if: inputs.product == 'TikMatrix'
+        id: core
+        env:
+          GH_TOKEN: ${{ secrets.REPO_TOKEN }}
+        run: |
+          sha=$(gh api repos/tikmatrix/tikmatrix-mcp-core/commits/main --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Create and push tag
         run: |
@@ -181,6 +192,7 @@ jobs:
     with:
       version: ${{ needs.resolve.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
+      core_sha: ${{ needs.create-tag.outputs.core_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
     secrets: inherit
 
@@ -191,6 +203,7 @@ jobs:
     with:
       version: ${{ needs.resolve.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
+      core_sha: ${{ needs.create-tag.outputs.core_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
@@ -202,6 +215,7 @@ jobs:
     with:
       version: ${{ needs.resolve.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
+      core_sha: ${{ needs.create-tag.outputs.core_sha }}
       build_apps: ${{ needs.resolve.outputs.build_apps }}
     secrets: inherit
 

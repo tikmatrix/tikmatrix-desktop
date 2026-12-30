@@ -80,6 +80,19 @@ failed partway through, first inspect the current version, rollout, download
 URL and announcement status. A change of source or release scope needs a
 new release check. Do not retry an older run over a newer release.
 
+### Changing runner pools before publication
+
+Use the deploy CLI's `client --resume-run=<id>` only when a fresh dispatch
+is needed. Each successful platform/brand upload can save a seven-day
+`matrix-proof-*` JSON artifact with final file digests and a binding to the
+run, workflow revision, pinned product and core commits, version, OS and brand.
+The retry checks the original run and job results, then re-reads those files
+from the fixed release origin. Only fully verified platforms are skipped.
+Publication verifies these same bytes again alongside the normal checks for
+every selected brand. Never reuse private Mac inputs across runs. Both
+desktop entry points resolve the core commit once for all platforms.
+Use the original publish job for any failure during registration.
+
 ### Storage and signing
 
 Before compilation, CI checks whether required secrets are configured. This
@@ -97,7 +110,14 @@ Allow reads and writes there and deletion of completed checkpoints. No
 private app, certificate or source checkout belongs in public Actions artifacts.
 Each restore verifies the upstream digest before unpacking. If an input has
 expired, rerun its producer with its own intact input. A successful upload
-retires the five exact keys for its chain. Failed or cancelled attempts can leave
+retires the exact remote keys for its chain. The default is five private
+backups. On a dedicated self-hosted Mac the CLI can select `local_checkpoints`.
+Each stage then reads a private local archive verified by the job digest.
+Only compile and notarize-dmg require remote backups. Unavailable local
+storage on save uses R2 instead. Missing local-only inputs require rerunning
+their producer. The cache in `~/Library/Caches/tikmatrix-mac-checkpoints-v1`
+is cleared on successful upload. A later compile removes entries older than
+seven days. Failed or cancelled attempts can leave
 private objects for recovery.
 
 [Mac checkpoint retention](macos-checkpoint-retention.yml) runs daily at
@@ -205,3 +225,15 @@ Require approval for all external contributors in Settings → Actions → Gener
 Review workflow and local action changes before approving a fork run. Use a
 fresh dispatch from the reviewed default branch for builds. Re-running older
 revisions can restore the old cache-writing behavior.
+
+
+## Parallel Matrix website build
+
+The deploy CLI can dispatch a separate `deploy-site.yml` build-only run
+alongside `build-matrix-all.yml`. The build-only path skips the entire deploy
+job including its SSH key setup. Promote with the three successful run IDs
+after desktop and iOS package publication. Publication markers are optional
+for standalone releases. Missing markers block only the prebuilt path.
+Both sites check their source/config fingerprints and archive hashes before
+any deployment job starts. Ordinary website releases still build and deploy
+together. Use the existing deploy skill for checks, confirmation and dispatch.

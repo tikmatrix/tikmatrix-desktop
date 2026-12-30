@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { guardDownloads } from './matrix-resume.mjs'
 import { query } from './desktop-query.mjs'
 import { brands, retry } from './macos/common.mjs'
 import { verifyUpdate } from './macos/release.mjs'
@@ -65,14 +66,17 @@ export function prepare(config, env, get = download) {
   assert.match(gray, /^(?:100|[1-9]?\d)$/)
   if (platforms !== 'linux') assert(notes?.trim(), 'Missing release notes')
   const apps = selected === 'all' ? [...brands.keys()] : [selected]
-  return apps.map(app => {
-    const { entries, downloads } = checkBrand(app, version, config.plugins.updater.pubkey, platforms, get)
+  const guard = guardDownloads(config, env, get)
+  const plans = apps.map(app => {
+    const { entries, downloads } = checkBrand(app, version, config.plugins.updater.pubkey, platforms, guard.read)
     const manifest = entries && {
       version: 'v' + version, notes, notes_i18n: { en: notes }, pub_date: new Date().toISOString(),
       force_update: false, gray_percentage: Number(gray), platforms: entries
     }
     return { app, manifest, downloads }
   })
+  guard.finish()
+  return plans
 }
 
 export function checkActive(plans, rows) {

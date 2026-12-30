@@ -48,6 +48,14 @@ on:
         required: false
         default: "0"
         type: string
+      local_checkpoints:
+        description: "Use a dedicated local Mac for intermediate checkpoints"
+        type: boolean
+        default: false
+      resume_run:
+        description: "Optional failed/cancelled all-platform run ID at the same commits"
+        type: string
+        default: ""
       macos_runner:
         description: "macOS runner pool: 'github-hosted' or local 'self-hosted' Mac (labels: self-hosted,macOS,ARM64,local-mac)"
         required: false
@@ -96,10 +104,18 @@ jobs:
           esac
 
   create-tag:
+    permissions:
+      contents: read
+      actions: read
     needs: prepare
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.product.outputs.commit }}
+      core_sha: ${{ steps.core.outputs.sha }}
+      reused: ${{ steps.resume.outputs.reused }}
+      windows: ${{ steps.resume.outputs.windows }}
+      macos: ${{ steps.resume.outputs.macos }}
+      linux: ${{ steps.resume.outputs.linux }}
       version: ${{ steps.resolve-version.outputs.version }}
       tag: ${{ steps.resolve-version.outputs.tag }}
       app_version: ${{ steps.resolve-version.outputs.app_version }}
@@ -131,6 +147,35 @@ jobs:
           echo "Resolved tag: $TAG"
           echo "App version: $APP_VERSION"
 
+      - name: Pin the shared core for all Matrix builds
+        id: core
+        env:
+          GH_TOKEN: ${{ secrets.REPO_TOKEN }}
+        run: |
+          sha=$(gh api repos/tikmatrix/tikmatrix-mcp-core/commits/main --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out trusted retry tools
+        if: inputs.resume_run != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: retry-tools
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Check previous run and stored files before skipping platforms
+        if: inputs.resume_run != ''
+        id: resume
+        env:
+          PRIOR_RUN: ${{ inputs.resume_run }}
+          SOURCE_SHA: ${{ steps.product.outputs.commit }}
+          CORE_SHA: ${{ steps.core.outputs.sha }}
+          APP_VERSION: ${{ steps.resolve-version.outputs.app_version }}
+          BUILD_APPS: ${{ needs.prepare.outputs.build_apps }}
+          PLATFORMS: ${{ inputs.platforms }}
+          GH_TOKEN: ${{ github.token }}
+        run: node retry-tools/.github/scripts/matrix-resume.mjs plan
+
       - name: Create and push tag
         run: |
           git config user.name "github-actions[bot]"
@@ -147,32 +192,36 @@ jobs:
 
   build-matrix-windows:
     needs: [prepare, create-tag]
-    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'windows' }}
+    if: ${{ (inputs.platforms == 'all' || inputs.platforms == 'windows') && needs.create-tag.outputs.windows != 'true' }}
     uses: ./.github/workflows/build-matrix-windows.yml
     with:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
+      core_sha: ${{ needs.create-tag.outputs.core_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
     secrets: inherit
 
   build-matrix-macos:
     needs: [prepare, create-tag]
-    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'macos' }}
+    if: ${{ (inputs.platforms == 'all' || inputs.platforms == 'macos') && needs.create-tag.outputs.macos != 'true' }}
     uses: ./.github/workflows/build-matrix-macos.yml
     with:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
+      core_sha: ${{ needs.create-tag.outputs.core_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
+      local_checkpoints: ${{ inputs.local_checkpoints }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
   build-matrix-linux:
     needs: [prepare, create-tag]
-    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'linux' }}
+    if: ${{ (inputs.platforms == 'all' || inputs.platforms == 'linux') && needs.create-tag.outputs.linux != 'true' }}
     uses: ./.github/workflows/build-matrix-linux.yml
     with:
       version: ${{ needs.create-tag.outputs.version }}
       branch: ${{ needs.create-tag.outputs.source_sha }}
+      core_sha: ${{ needs.create-tag.outputs.core_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
     secrets: inherit
 
@@ -180,14 +229,15 @@ jobs:
     needs: [prepare, create-tag, build-matrix-windows, build-matrix-macos, build-matrix-linux]
     if: >-
       !cancelled() && !failure() && needs.create-tag.result == 'success' &&
-      (inputs.platforms != 'all' && inputs.platforms != 'windows' || needs.build-matrix-windows.result == 'success') &&
-      (inputs.platforms != 'all' && inputs.platforms != 'macos' || needs.build-matrix-macos.result == 'success') &&
-      (inputs.platforms != 'all' && inputs.platforms != 'linux' || needs.build-matrix-linux.result == 'success')
+      (inputs.platforms != 'all' && inputs.platforms != 'windows' || needs.build-matrix-windows.result == 'success' || (needs.build-matrix-windows.result == 'skipped' && inputs.resume_run != '' && needs.create-tag.outputs.reused != '' && needs.create-tag.outputs.windows == 'true')) &&
+      (inputs.platforms != 'all' && inputs.platforms != 'macos' || needs.build-matrix-macos.result == 'success' || (needs.build-matrix-macos.result == 'skipped' && inputs.resume_run != '' && needs.create-tag.outputs.reused != '' && needs.create-tag.outputs.macos == 'true')) &&
+      (inputs.platforms != 'all' && inputs.platforms != 'linux' || needs.build-matrix-linux.result == 'success' || (needs.build-matrix-linux.result == 'skipped' && inputs.resume_run != '' && needs.create-tag.outputs.reused != '' && needs.create-tag.outputs.linux == 'true'))
     uses: ./.github/workflows/publish-matrix.yml
     with:
       source_sha: ${{ needs.create-tag.outputs.source_sha }}
       build_apps: ${{ needs.prepare.outputs.build_apps }}
       platforms: ${{ inputs.platforms }}
+      reused: ${{ needs.create-tag.outputs.reused }}
       notes: ${{ inputs.notes }}
       gray_percentage: ${{ inputs.gray_percentage }}
     secrets: inherit

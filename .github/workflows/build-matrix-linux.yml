@@ -3,6 +3,9 @@ run-name: ${{ github.actor }} is building Matrix (Linux) 🚀
 on:
   workflow_call:
     inputs:
+      core_sha:
+        type: string
+        required: true
       version:
         description: "Version tag (e.g., v1.0.0)"
         required: true
@@ -44,7 +47,7 @@ jobs:
         with:
           repository: tikmatrix/tikmatrix-mcp-core
           token: ${{ secrets.REPO_TOKEN }}
-          ref: main
+          ref: ${{ inputs.core_sha }}
           path: tikmatrix-mcp-core
 
       - name: Setup Node.js
@@ -113,6 +116,25 @@ jobs:
           r2-bucket: matrix
           source-dir: ./tikmatrix-pro/target/release/bundle/deb-upload
           destination-dir: ${{ env.R2_RELEASE_DIR }}
+      - &record
+        name: Record verified release file digests
+        id: proof
+        env:
+          PLATFORM: linux
+          RELEASE_DIR: ./tikmatrix-pro/target/release/bundle/deb-upload
+          SOURCE_SHA: ${{ inputs.branch }}
+          CORE_SHA: ${{ inputs.core_sha }}
+        run: node ci-tools/.github/scripts/matrix-resume.mjs record
+      - &proof
+        name: Save only the release receipt
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: matrix-proof-linux-${{ steps.proof.outputs.brand }}
+          path: ${{ runner.temp }}/proof.json
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
 
 
   build-tikmatrix:
@@ -138,7 +160,7 @@ jobs:
         with:
           repository: tikmatrix/tikmatrix-mcp-core
           token: ${{ secrets.REPO_TOKEN }}
-          ref: main
+          ref: ${{ inputs.core_sha }}
           path: tikmatrix-mcp-core
 
       - name: Setup Node.js
@@ -207,6 +229,8 @@ jobs:
           r2-bucket: matrix
           source-dir: ./tikmatrix-pro/target/release/bundle/deb-upload
           destination-dir: ${{ env.R2_RELEASE_DIR }}
+      - *record
+      - *proof
 
 
   build-igmatrix:
@@ -232,7 +256,7 @@ jobs:
         with:
           repository: tikmatrix/tikmatrix-mcp-core
           token: ${{ secrets.REPO_TOKEN }}
-          ref: main
+          ref: ${{ inputs.core_sha }}
           path: tikmatrix-mcp-core
 
       - name: Setup Node.js
@@ -301,3 +325,5 @@ jobs:
           r2-bucket: matrix
           source-dir: ./tikmatrix-pro/target/release/bundle/deb-upload
           destination-dir: ${{ env.R2_RELEASE_DIR }}
+      - *record
+      - *proof

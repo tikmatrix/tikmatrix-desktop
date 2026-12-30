@@ -3,6 +3,12 @@ run-name: ${{ github.actor }} is building Matrix (macOS) 🚀
 on:
   workflow_call:
     inputs:
+      local_checkpoints:
+        type: boolean
+        default: false
+      core_sha:
+        type: string
+        required: true
       version:
         description: "Version tag (e.g., v1.0.0)"
         required: true
@@ -34,7 +40,9 @@ jobs:
     uses: ./.github/workflows/matrix-macos-brand.yml
     with:
       brand: tikmatrix.pro
+      core_sha: ${{ inputs.core_sha }}
       source_sha: ${{ inputs.branch }}
+      local_checkpoints: ${{ inputs.local_checkpoints }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
@@ -43,7 +51,9 @@ jobs:
     uses: ./.github/workflows/matrix-macos-brand.yml
     with:
       brand: tikmatrix
+      core_sha: ${{ inputs.core_sha }}
       source_sha: ${{ inputs.branch }}
+      local_checkpoints: ${{ inputs.local_checkpoints }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit
 
@@ -52,6 +62,8 @@ jobs:
     uses: ./.github/workflows/matrix-macos-brand.yml
     with:
       brand: igmatrix
+      core_sha: ${{ inputs.core_sha }}
       source_sha: ${{ inputs.branch }}
+      local_checkpoints: ${{ inputs.local_checkpoints }}
       macos_runner: ${{ inputs.macos_runner }}
     secrets: inherit

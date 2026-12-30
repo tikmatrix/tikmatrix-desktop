@@ -2,6 +2,9 @@ name: Publish verified Matrix releases
 on:
   workflow_call:
     inputs:
+      reused:
+        type: string
+        default: ''
       source_sha:
         type: string
         required: true
@@ -50,7 +53,21 @@ jobs:
           BUILD_APPS: ${{ inputs.build_apps }}
           PLATFORMS: ${{ inputs.platforms }}
           NOTES: ${{ inputs.notes }}
+          REUSED: ${{ inputs.reused }}
           GRAY: ${{ inputs.gray_percentage }}
           MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
           API_KEY: ${{ secrets.API_KEY }}
         run: node .github/scripts/publish-matrix.mjs --publish product/src-tauri/tauri.conf.json
+      - name: Record successful publication for paired site promotion
+        if: inputs.platforms == 'all' && inputs.build_apps == 'all'
+        continue-on-error: true
+        run: echo published > "$RUNNER_TEMP/published.txt"
+      - name: Save publication receipt
+        if: inputs.platforms == 'all' && inputs.build_apps == 'all'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: published-build-matrix-all-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/published.txt
+          retention-days: 7
+          overwrite: true

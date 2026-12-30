@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { localCache } from './local-cache.mjs'
 import { put } from './r2-upload.mjs'
 import { command, context, output, sha } from './common.mjs'
 
@@ -57,9 +58,10 @@ export function checkLayout(stage, ctx = context()) {
 
 export function retirementKeys(jobs, env = process.env) {
   assert.equal(jobs.upload.result, 'success')
-  return [...producers].map(p => {
+  return [...producers].flatMap(p => {
     assert.equal(jobs[p].result, 'success')
-    return objectKey(p, jobs[p].outputs.digest, env)
+    const key = objectKey(p, jobs[p].outputs.digest, env)
+    return jobs[p].outputs.storage === 'local' ? [] : [key]
   })
 }
 
@@ -73,6 +75,11 @@ function main(mode) {
     for (const key of keys) transfer('DELETE', key)
     return
   }
+  const cache = localCache()
+  if (mode === 'clean' || (stage === 'compile' && mode === 'save')) {
+    try { cache?.clean(mode === 'clean') } catch { console.warn('Local checkpoint cleanup unavailable') }
+    if (mode === 'clean') return
+  }
   const temp = mkdtempSync(join(process.env.RUNNER_TEMP, 'matrix-archive-'))
   const file = join(temp, 'checkpoint.tar.gz')
   const options = { env: { ...process.env, COPYFILE_DISABLE: '1' } }
@@ -81,13 +88,36 @@ function main(mode) {
       checkLayout(stage)
       command('tar', ['-czf', file, '-C', dir, '.'], options)
       const digest = sha(file)
-      transfer('PUT', objectKey(stage, digest), file, digest)
+      const key = objectKey(stage, digest)
+      let remote = true
+      if (cache) {
+        try {
+          cache.store(key, file, digest)
+          remote = stage === 'compile' || stage === 'notarize-dmg'
+        } catch { console.warn('Local checkpoint unavailable, using private storage') }
+      }
+      if (remote) transfer('PUT', key, file, digest)
+      console.log('Checkpoint', stage, remote ? 'backed up' : 'local only')
+      output('storage', remote ? 'remote' : 'local')
       output('digest', digest)
     } else {
       assert.equal(mode, 'restore')
       const digest = process.env.INPUT_DIGEST
       const parent = previous[stage]
-      transfer('GET', objectKey(parent, digest), file)
+      const key = objectKey(parent, digest)
+      let hit = false
+      if (cache) {
+        try {
+          cache.restore(key, file, digest)
+          hit = true
+        } catch { rmSync(file, { force: true }) }
+      }
+      if (!hit) {
+        if (process.env.INPUT_STORAGE === 'local')
+          throw new Error('Missing or corrupt local checkpoint. Re-run producer job: ' + parent)
+        transfer('GET', key, file)
+      }
+      console.log('Restored', parent, hit ? 'locally' : 'from private storage')
       assert.equal(sha(file), digest, 'Private checkpoint does not match upstream job')
       mkdirSync(dir, { mode: 0o700 })
       command('tar', ['-xzf', file, '-C', dir], options)

@@ -173,3 +173,53 @@ test('cache lag retries only the read, a persistent mismatch fails publication',
     assert.equal(f.calls.filter(c => c.op === 'update_version_info').length, 1)
   }
 })
+
+test('a reused platform changed under the same version blocks ALL writes, including Linux and DMG', async () => {
+  for (const file of ['universal.dmg', 'amd64.deb', 'x64_en-US.msi', 'universal.app.tar.gz']) {
+    const f = fixture()
+    f.env.BUILD_APPS = 'all'
+    const os = file.endsWith('deb') ? 'linux' : file.endsWith('msi') ? 'windows' : 'macos'
+    const { proof } = await import('./matrix-resume.mjs')
+    const proofs = {}
+    for (const [app, name] of brands) {
+      proofs[app] = proof(app, os, '1.2.3', filename => f.files.get(filename))
+    }
+    proofs.igmatrix['IgMatrix_1.2.3_' + file] = '0'.repeat(64)
+    f.env.REUSED = JSON.stringify({ [os]: proofs })
+    await assert.rejects(f.run(), /changed since/)
+    assert.equal(f.calls.length, 0)
+  }
+})
+
+test('no partial or out-of-scope proof can authorize a platform skip', async () => {
+  for (const invalid of [{ windows: {} }, { macos: { 'tikmatrix.pro': {} } }, { linux: null }, { bad: {} }]) {
+    const f = fixture()
+    f.env.REUSED = JSON.stringify(invalid)
+    await assert.rejects(f.run())
+    assert.equal(f.calls.length, 0)
+  }
+})
+
+test('new Mac build reuses the other two complete platforms and verifies before publishing', async () => {
+  const { record, resume } = await import('./matrix-resume.mjs')
+  const f = fixture()
+  const env = { ...f.env, BUILD_APPS: 'all', APP_VERSION: f.config.version, GITHUB_RUN_ID: '20', PRIOR_RUN: '10',
+    GITHUB_REPOSITORY: 'test', SOURCE_SHA: 'a'.repeat(40), CORE_SHA: 'b'.repeat(40), GITHUB_SHA: 'c'.repeat(40) }
+  const prior = (os, app) => os === 'macos' ? null : record({ ...env, PLATFORM: os, BRAND: app,
+    GITHUB_RUN_ID: '10' }, name => f.files.get(name))
+  const complete = resume(env, prior, f.get)
+  assert.deepEqual(Object.keys(complete), ['windows','linux'])
+  for (const k of ['SOURCE_SHA','CORE_SHA','GITHUB_SHA','PRIOR_RUN','APP_VERSION']) {
+    assert.throws(() => resume({ ...env, [k]: k === 'PRIOR_RUN' ? '99' : k === 'APP_VERSION' ? '1.2.4' : '0'.repeat(40) }, prior, f.get))
+  }
+  const missing = resume(env, (os, app) => os === 'windows' && app === 'igmatrix' ? null : prior(os, app), f.get)
+  assert.deepEqual(Object.keys(missing), ['linux'])
+  const stale = resume(env, prior, u => u.endsWith('deb') ? Buffer.from('different') : f.get(u))
+  assert.deepEqual(Object.keys(stale), ['windows'])
+  Object.assign(f.env, { BUILD_APPS: 'all', REUSED: JSON.stringify(complete) })
+  await f.run()
+  assert.equal(f.calls.length, 12)
+  for (const req of f.calls.filter(c => c.op === 'update_version_info')) {
+    assert.equal(Object.keys(JSON.parse(req.body).platforms).length, 4)
+  }
+})
