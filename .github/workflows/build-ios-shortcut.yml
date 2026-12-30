@@ -1,0 +1,74 @@
+name: Stage or release iOS media shortcut
+on:
+  workflow_dispatch:
+    inputs:
+      publish_manifest:
+        description: "Publish the signed template after verification"
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-media-shortcut-v1
+  cancel-in-progress: false
+
+jobs:
+  shortcut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: https://api.tikmatrix.com/front-api/release/shortcuts/ios/media/v1
+    steps:
+      - name: Check out trusted template and packaging tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/tikmatrix-pro
+          ref: main
+          token: ${{ secrets.REPO_TOKEN }}
+          persist-credentials: false
+      - name: Validate template and test packaging with ephemeral keys
+        run: |
+          git rev-parse HEAD
+          node scripts/package-ios-shortcut.mjs trial --check
+      - name: Sign template
+        if: ${{ inputs.publish_manifest }}
+        env:
+          SCRIPT_PACKAGE_SIGNING_KEY: ${{ secrets.SCRIPT_PACKAGE_SIGNING_KEY }}
+          SCRIPT_PACKAGE_PUBLIC_KEY_HEX: ${{ secrets.SCRIPT_PACKAGE_PUBLIC_KEY_HEX || vars.SCRIPT_PACKAGE_PUBLIC_KEY_HEX }}
+        run: node scripts/package-ios-shortcut.mjs bundle --sign
+      - name: Check for conflicting or newer release
+        if: ${{ inputs.publish_manifest }}
+        run: |
+          status=$(curl -sS --retry 3 -o current.json -w '%{http_code}' "$BASE/latest.json")
+          case "$status" in
+            404) ;;
+            200) node --input-type=module - <<'JS'
+          import fs from 'node:fs'
+          const read = p => JSON.parse(fs.readFileSync(p)).manifest
+          const current = read('current.json')
+          const next = read('bundle/latest.json')
+          if (!Number.isInteger(+current.version) || +next.version < +current.version ||
+              (+next.version === +current.version && next.sha256 !== current.sha256)) {
+            throw Error('Increase the shortcut version before publishing a changed template')
+          }
+          JS
+            ;;
+            *) exit 1 ;;
+          esac
+      - name: Publish signed recipe
+        if: ${{ inputs.publish_manifest }}
+        uses: ryand56/r2-upload-action@33ebb7a494b3a8a3c5ed2ea6bbdc72e707090317
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID_NIO }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
+          r2-bucket: matrix
+          source-dir: bundle
+          destination-dir: shortcuts/ios/media/v1
+      - name: Verify served manifest
+        if: ${{ inputs.publish_manifest }}
+        run: |
+          curl -fsS --retry 3 "$BASE/latest.json" -o served.json
+          cmp bundle/latest.json served.json
