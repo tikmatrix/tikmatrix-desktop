@@ -7,7 +7,18 @@ on:
         required: false
         default: false
         type: boolean
+      desktop_only:
+        description: "Limit cleanup to desktop installers"
+        default: true
+        type: boolean
   workflow_call:
+    inputs:
+      apply:
+        required: true
+        type: boolean
+      desktop_only:
+        default: false
+        type: boolean
     secrets:
       MCP_READONLY_BEARER_TOKEN:
         required: true
@@ -37,15 +48,12 @@ jobs:
           persist-credentials: false
       - run: node --test .github/scripts/desktop-retention.test.mjs
       - name: Remove unused desktop, APK and OCR releases
-        id: prune
-        continue-on-error: true
         env:
           MCP_READONLY_BEARER_TOKEN: ${{ secrets.MCP_READONLY_BEARER_TOKEN }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID_NIO }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_NIO }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_NIO }}
           AWS_EC2_METADATA_DISABLED: 'true'
-          APPLY_FLAG: ${{ (github.event_name == 'workflow_call' || inputs.apply) && '--apply' || '' }}
-        run: node .github/scripts/desktop-retention.mjs $APPLY_FLAG
-      - if: steps.prune.outcome == 'failure'
-        run: echo "::warning::Matrix R2 cleanup failed. Check retention logs before retrying."
+          APPLY_FLAG: ${{ inputs.apply && '--apply' || '' }}
+          SCOPE_FLAG: ${{ inputs.desktop_only && '--desktop-only' || '' }}
+        run: node .github/scripts/desktop-retention.mjs $APPLY_FLAG $SCOPE_FLAG

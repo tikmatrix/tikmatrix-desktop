@@ -182,13 +182,16 @@ workflows can also be run manually (`workflow_dispatch`, defaulting to dry run).
 ### Public bucket (`matrix`) — `desktop-retention.yml`
 
 Successful Matrix, VideoMagic, MaskMatrix, APK and OCR releases with both
-workflow and source on `main` call `desktop-retention.yml`. Verification builds
-without R2/manifest publishing skip cleanup. Each run checks `desktop/`, `apk/`,
-and `ocr/` under `matrix`:
+workflow and source on `main` call `desktop-retention.yml` with explicit
+`apply: true`. A Matrix build pinned to a full SHA also qualifies when the
+checked-out commit matches the product main tip at checkout. Manual runs
+default to desktop-only dry runs. Disable `desktop_only` to include APK and OCR.
+Verification builds without R2/manifest publishing skip cleanup. Automatic
+runs check `desktop/`, `apk/` and `ocr/` under `matrix`.
 
-- `desktop/<app>/<version>/`: keep the latest five versions per brand and any
+- `desktop/<app>/<version>/`: keep the latest three versions per brand and any
   version referenced by the stable or preview manifest, platform URLs,
-  official downloads, component URLs or 24-hour activity.
+  official downloads or component URLs. Recent client activity does not pin installers.
 - `apk/<version>/`: keep any version referenced by `libs_v2` and the newest
   directory.
 - `ocr/<platform>/<version>/`: keep any version referenced by `libs_v2` and the

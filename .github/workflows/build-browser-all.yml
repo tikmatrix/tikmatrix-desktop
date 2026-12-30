@@ -165,6 +165,8 @@ jobs:
       inputs.mode == 'release' && inputs.publish_r2 && needs.create-tag.result == 'success' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     uses: ./.github/workflows/desktop-retention.yml
+    with:
+      apply: true
     secrets: inherit
 
   notify:

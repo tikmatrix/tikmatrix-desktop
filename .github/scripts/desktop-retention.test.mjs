@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { plan, planAssets, listAll, clean } from './desktop-retention.mjs'
+import { plan, planAssets, listAll, clean, scan } from './desktop-retention.mjs'
 
 const apps = ['tikmatrix', 'igmatrix', 'tikmatrix.pro', 'videomagic', 'maskmatrix']
 const base = 'https://api.tikmatrix.com/front-api/release/'
@@ -26,9 +26,41 @@ function fixture() {
   return [objects, rollout, { items, total: items.length }, libs]
 }
 
-test('immediately prunes unused versions without 30-day wait while protecting channels, URLs, activity, libs and newest five', () => {
+test('immediately prunes unused versions without 30-day wait while protecting channels, URLs, libs and newest three', () => {
   const dirs = plan(...fixture()).map(g => g.dir)
-  assert.deepEqual(dirs, apps.flatMap(app => [0, 6].map(n => 'desktop/' + app + '/1.0.' + n)))
+  assert.deepEqual(dirs, apps.flatMap(app => [0, 3, 6, 7, 8].map(n => 'desktop/' + app + '/1.0.' + n)))
+})
+
+test('24h activity neither pins old versions nor supplies required release data', () => {
+  const args = fixture()
+  const expected = plan(...args)
+  assert(expected.some(g => g.dir === 'desktop/tikmatrix/1.0.3'))
+  for (const row of args[1].items) {
+    delete row.versionBreakdown24h
+    delete row.activeMachines24h
+  }
+  assert.deepEqual(plan(...args), expected)
+})
+
+test('desktop-only cleanup never lists or deletes APK or OCR objects', async () => {
+  const [objects, version_rollout_query, download_urls_query, libs_query] = fixture()
+  libs_query.items.push({ downloadUrl: base + 'apk/v1/com.github.tikmatrix.apk' })
+  libs_query.total++
+  let deleted = false
+  const storage = (cmd, flag, value) => {
+    if (cmd === 'delete-objects') {
+      const { Objects } = JSON.parse(value)
+      assert.equal(Objects.length, 25)
+      assert(Objects.every(x => x.Key.startsWith('desktop/')))
+      deleted = true
+      return { Deleted: Objects }
+    }
+    assert.equal(value, 'desktop/')
+    return { Contents: deleted ? [] : objects }
+  }
+  const lookup = name => ({ version_rollout_query, download_urls_query, libs_query })[name]
+  await clean(true, () => scan(true, storage, lookup), storage)
+  assert(deleted)
 })
 
 test('scope excludes unrelated keys and protects whole directories containing unexpected files even when files are fresh', () => {
@@ -40,14 +72,14 @@ test('scope excludes unrelated keys and protects whole directories containing un
   const dirs = plan(...args).map(g => g.dir)
   assert(!dirs.includes('desktop/tikmatrix/1.0.0'))
   assert(dirs.includes('desktop/tikmatrix/1.0.6'))
-  assert.equal(dirs.length, 9)
+  assert.equal(dirs.length, 24)
 })
 
 test('fails closed on incomplete inputs', () => {
   for (const mutate of [
     a => a[1].failedNodes.push('sgp'), a => a[1].truncatedNodes.push('us'),
     a => a[1].items.pop(), a => a[2].items.pop(), a => a[3].total++,
-    a => { a[1].items[0].versionBreakdown24h = {} },
+    a => { delete a[1].items[0].stable_release },
     a => { a[2].items[0].downloadUrl = base + 'desktop/missing' }
   ]) {
     const args = fixture()

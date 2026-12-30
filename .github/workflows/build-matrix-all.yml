@@ -111,6 +111,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.product.outputs.commit }}
+      pinned_main: ${{ steps.retention.outputs.pinned_main }}
       core_sha: ${{ steps.core.outputs.sha }}
       reused: ${{ steps.resume.outputs.reused }}
       windows: ${{ steps.resume.outputs.windows }}
@@ -127,6 +128,23 @@ jobs:
           repository: tikmatrix/tikmatrix-pro
           token: ${{ secrets.REPO_TOKEN }}
           ref: ${{ inputs.branch }}
+
+      # Paired site builds pin the exact product commit instead of passing "main".
+      - name: Check pinned product revision for retention
+        id: retention
+        if: inputs.branch != 'main' && github.ref == 'refs/heads/main'
+        env:
+          REQUESTED: ${{ inputs.branch }}
+          GH_TOKEN: ${{ secrets.REPO_TOKEN }}
+        run: |
+          requested=$(printf %s "$REQUESTED" | tr A-F a-f)
+          if [[ "$requested" =~ ^[0-9a-f]{40}$ && "$requested" == "$(git rev-parse HEAD)" ]]; then
+            if main_sha=$(gh api repos/tikmatrix/tikmatrix-pro/git/ref/heads/main --jq .object.sha) && [[ "$requested" == "$main_sha" ]]; then
+              echo 'pinned_main=true' >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Cannot confirm the pinned product commit is the main tip. Skipping retention."
+            fi
+          fi
 
       - name: Resolve version
         id: resolve-version
@@ -245,10 +263,13 @@ jobs:
   desktop-retention:
     needs: [build-matrix-windows, build-matrix-macos, build-matrix-linux, publish-matrix, create-tag]
     if: >-
-      always() && github.ref == 'refs/heads/main' && inputs.branch == 'main' &&
+      always() && github.ref == 'refs/heads/main' &&
+      (inputs.branch == 'main' || needs.create-tag.outputs.pinned_main == 'true') &&
       needs.publish-matrix.result == 'success' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     uses: ./.github/workflows/desktop-retention.yml
+    with:
+      apply: true
     secrets: inherit
 
   notify:

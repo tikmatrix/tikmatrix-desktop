@@ -73,14 +73,11 @@ export function plan(objects, rollout, downloads, libs) {
     const app = row.app
     const releases = [...groups.values()].filter(g => g.app === app)
       .sort((a, b) => b.v.localeCompare(a.v, 'en', { numeric: true }))
-    for (const g of releases.slice(0, 5)) keep.add(g.dir)
+    for (const g of releases.slice(0, 3)) keep.add(g.dir)
     const platforms = downloads.items.filter(x => x.app === app).map(x => x.platform)
     for (const p of app === 'maskmatrix' ? ['mac', 'windows'] : ['mac', 'windows', 'linux']) {
       assert(platforms.includes(p))
     }
-    assert(row.versionBreakdown24h && typeof row.versionBreakdown24h === 'object')
-    assert(Number.isInteger(row.activeMachines24h) && row.activeMachines24h >= 0)
-    assert(!row.activeMachines24h || Object.keys(row.versionBreakdown24h).length)
     assert(Object.hasOwn(row, 'stable_release'))
     assert(row.stable_release || row.gray_percentage === 100)
     for (const release of [row, row.stable_release].filter(Boolean)) {
@@ -90,9 +87,6 @@ export function plan(objects, rollout, downloads, libs) {
       const targets = Object.values(release.platforms)
       assert(targets.length)
       for (const target of targets) protect(target.url, true)
-    }
-    for (const v of Object.keys(row.versionBreakdown24h)) {
-      keep.add(desktopPrefix + app + '/' + v.replace(/^v/, ''))
     }
   }
   const unused = [...groups.values()].filter(g => g.safe && !keep.has(g.dir))
@@ -190,19 +184,17 @@ export function listAll(prefix, storage = s3) {
   return items
 }
 
-async function scan() {
+export async function scan(desktopOnly = false, storage = s3, lookup = query) {
   const [desktopObjects, apkObjects, ocrObjects, rollout, downloads, libs] = await Promise.all([
-    listAll(desktopPrefix),
-    listAll(apkPrefix),
-    listAll(ocrPrefix),
-    query('version_rollout_query'),
-    query('download_urls_query', { limit: 1000 }),
-    query('libs_query')
+    listAll(desktopPrefix, storage),
+    desktopOnly ? [] : listAll(apkPrefix, storage),
+    desktopOnly ? [] : listAll(ocrPrefix, storage),
+    lookup('version_rollout_query'),
+    lookup('download_urls_query', { limit: 1000 }),
+    lookup('libs_query')
   ])
-  const groups = [
-    ...plan(desktopObjects, rollout, downloads, libs),
-    ...planAssets(apkObjects, ocrObjects, libs)
-  ]
+  const groups = plan(desktopObjects, rollout, downloads, libs)
+  if (!desktopOnly) groups.push(...planAssets(apkObjects, ocrObjects, libs))
   return capGroups(groups)
 }
 
@@ -226,5 +218,7 @@ export async function clean(apply, inspect = scan, storage = s3) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await clean(process.argv[2] === '--apply')
+  const flags = process.argv.slice(2)
+  assert(flags.every(flag => ['--apply', '--desktop-only'].includes(flag)), 'Unknown retention flag')
+  await clean(flags.includes('--apply'), () => scan(flags.includes('--desktop-only')))
 }

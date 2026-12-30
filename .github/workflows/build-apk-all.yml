@@ -168,6 +168,8 @@ jobs:
       always() && github.ref == 'refs/heads/main' && inputs.branch == 'main' &&
       needs.build-apk.result == 'success'
     uses: ./.github/workflows/desktop-retention.yml
+    with:
+      apply: true
     secrets: inherit
 
   notify:
