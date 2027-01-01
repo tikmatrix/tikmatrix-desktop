@@ -1,0 +1,84 @@
+name: Isolated SQL shadow
+on:
+  workflow_dispatch:
+    inputs:
+      stage_source:
+        description: Reviewed platform main SHA
+        type: string
+        required: true
+
+      action:
+        description: Shadow service operation
+        type: choice
+        required: true
+        options:
+          - install
+          - stop
+          - resume
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-sql-preproduction
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'tikmatrix/tikmatrix-desktop' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SHADOW_ACTION: ${{ inputs.action }}
+      STAGE_SOURCE: ${{ inputs.stage_source }}
+      LAB: platform/labs/sqlite-raft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/tikmatrix-platform
+          ref: main
+          token: ${{ secrets.REPO_TOKEN }}
+          path: platform
+          sparse-checkout: labs/sqlite-raft
+          persist-credentials: false
+      - name: Require the reviewed revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$STAGE_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git -C platform rev-parse HEAD)" == "$STAGE_SOURCE" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tikmatrix/LinuxConfig
+          ref: main
+          token: ${{ secrets.REPO_TOKEN }}
+          path: inventory
+          sparse-checkout: deploy-config.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+        if: inputs.action == 'install'
+        with:
+          toolchain: stable
+      - name: Check isolated service
+        if: inputs.action == 'install'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$LAB"
+          cargo build --release --locked --bin sqlite-raft-lab >"$RUNNER_TEMP/shadow-build.log" 2>&1
+          python3 -B -m unittest discover -s ops -p 'test_shadow*.py' >"$RUNNER_TEMP/shadow-test.log" 2>&1
+      - name: Operate isolated service
+        timeout-minutes: 45
+        shell: bash
+        env:
+          STAGE_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SQL_SHADOW_INPUT: ${{ inputs.action == 'install' && secrets.SQL_SHADOW_INPUT || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          cd "$LAB"
+          timeout --kill-after=140s 41m python3 -B -u ops/shadow_deploy.py "$GITHUB_WORKSPACE/inventory/deploy-config.json" "$SHADOW_ACTION"
