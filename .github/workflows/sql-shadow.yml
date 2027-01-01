@@ -19,6 +19,7 @@ on:
           - observe-stop
           - observe-regions
           - observe-regions-stop
+          - observe-rollout
 
 permissions:
   contents: read
@@ -75,7 +76,7 @@ jobs:
           cargo build --release --locked --bin sqlite-raft-lab >"$RUNNER_TEMP/shadow-build.log" 2>&1
           python3 -B -m unittest discover -s ops -p 'test_shadow*.py' >"$RUNNER_TEMP/shadow-test.log" 2>&1
       - name: Check comparison safeguards
-        if: inputs.action == 'observe' || inputs.action == 'observe-regions'
+        if: inputs.action == 'observe' || inputs.action == 'observe-regions' || inputs.action == 'observe-rollout'
         shell: bash
         run: |
           set -euo pipefail
@@ -94,7 +95,7 @@ jobs:
           ulimit -c 0
           cd "$LAB"
           case "$SHADOW_ACTION" in
-            observe|observe-stop|observe-regions|observe-regions-stop) controller=ops/shadow_observe_deploy.py ;;
+            observe|observe-stop|observe-regions|observe-regions-stop|observe-rollout) controller=ops/shadow_observe_deploy.py ;;
             install|stop|resume) controller=ops/shadow_deploy.py ;;
             *) exit 1 ;;
           esac
