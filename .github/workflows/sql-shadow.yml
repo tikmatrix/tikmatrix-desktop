@@ -15,6 +15,8 @@ on:
           - install
           - stop
           - resume
+          - observe
+          - observe-stop
 
 permissions:
   contents: read
@@ -70,6 +72,14 @@ jobs:
           cd "$LAB"
           cargo build --release --locked --bin sqlite-raft-lab >"$RUNNER_TEMP/shadow-build.log" 2>&1
           python3 -B -m unittest discover -s ops -p 'test_shadow*.py' >"$RUNNER_TEMP/shadow-test.log" 2>&1
+      - name: Check comparison safeguards
+        if: inputs.action == 'observe'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$LAB"
+          python3 -B -m unittest discover -s ops -p 'test_shadow_observe*.py' >"$RUNNER_TEMP/observe.log" 2>&1
       - name: Operate isolated service
         timeout-minutes: 45
         shell: bash
@@ -81,4 +91,9 @@ jobs:
           umask 077
           ulimit -c 0
           cd "$LAB"
-          timeout --kill-after=140s 41m python3 -B -u ops/shadow_deploy.py "$GITHUB_WORKSPACE/inventory/deploy-config.json" "$SHADOW_ACTION"
+          case "$SHADOW_ACTION" in
+            observe|observe-stop) controller=ops/shadow_observe_deploy.py ;;
+            install|stop|resume) controller=ops/shadow_deploy.py ;;
+            *) exit 1 ;;
+          esac
+          timeout --kill-after=140s 41m python3 -B -u "$controller" "$GITHUB_WORKSPACE/inventory/deploy-config.json" "$SHADOW_ACTION"
