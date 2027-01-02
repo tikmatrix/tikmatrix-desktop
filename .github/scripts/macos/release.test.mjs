@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { objectKey, previous, retirementKeys } from './checkpoint.mjs'
 import { retry } from './common.mjs'
-import { verifyUpdate } from './release.mjs'
+import { checkUsbRuntime, verifyUpdate } from './release.mjs'
 
 const script = name => fileURLToPath(new URL(name, import.meta.url))
 const base = {
@@ -385,4 +385,18 @@ test('full dedicated Mac chain makes two PUTs, verifies local restores and recov
   ok(call('clean', 'upload'))
   assert.deepEqual(readdirSync(cache), [])
   assert.deepEqual(readFileSync(join(root,'calls'),'utf8').trim().split('\n'), ['PUT','PUT','GET'])
+})
+
+test('both USB runtime bundles must match their manifests before packaging', t => {
+  const { root } = fixture(t)
+  checkUsbRuntime(root, root) // older releases do not ship these archives
+  const dir = join(root, 'Contents/Resources/coredevice')
+  mkdirSync(dir, { recursive: true })
+  for (const arch of ['aarch64', 'x86_64']) {
+    const zip = join(dir, 'python-' + arch + '.zip')
+    writeFileSync(zip, 'fixture')
+    writeFileSync(zip + '.sha256', 'invalid')
+    assert.throws(() => checkUsbRuntime(root, root), /digest mismatch/)
+    writeFileSync(zip + '.sha256', createHash('sha256').update('fixture').digest('hex'))
+  }
 })

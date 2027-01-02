@@ -63,6 +63,12 @@ function compile(ctx) {
   mkdirSync(dir, { mode: 0o700 })
   ditto(join(bundle, 'macos', name + '.app'), app)
   checkApp({ ...ctx, version })
+  if (existsSync(join(src, 'scripts/package-ios-coredevice.py'))) {
+    for (const arch of ['aarch64', 'x86_64']) {
+      const zip = join(app, 'Contents/Resources/coredevice', 'python-' + arch + '.zip')
+      assert(existsSync(zip) && existsSync(zip + '.sha256'), 'Missing USB runtime for ' + arch)
+    }
+  }
   copyFileSync(join(src, 'src-tauri/entitlements.plist'), join(dir, 'entitlements.plist'))
   const meta = { brand, source, core, version, prefix, pubkey, cli }
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta))
@@ -133,11 +139,31 @@ function notarize(ctx, isApp) {
   }
 }
 
+// Exercise only the notarized native runtime, in the packaging step without signing credentials.
+export function checkUsbRuntime(app, scratch) {
+  const folder = join(app, 'Contents/Resources/coredevice')
+  if (!existsSync(folder)) return
+  for (const arch of ['aarch64', 'x86_64']) {
+    const zip = join(folder, 'python-' + arch + '.zip')
+    assert.equal(sha(zip), readFileSync(zip + '.sha256', 'utf8').trim(), 'USB runtime digest mismatch')
+  }
+  const native = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+  const root = join(scratch, 'runtime')
+  run('ditto', ['-x', '-k', join(folder, 'python-' + native + '.zip'), root])
+  command(join(root, 'bin/python3.13'), ['-I', '-B', '-c', [
+    'from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel',
+    'from pymobiledevice3.remote.core_device.hid_service import IndigoHIDService',
+    'from pymobiledevice3.services.mobile_image_mounter import PersonalizedImageMounter'
+  ].join('\n')], { cwd: root, env: { PATH: '/usr/bin:/bin', HOME: scratch }, timeout: 60000 })
+  console.log('Verified USB runtime initialization on', native)
+}
+
 function pack(ctx) {
   const { app, name, dmg, updater, dist, dir, cli } = ctx
   signedApp(ctx, true)
   const scratch = temp()
   try {
+    checkUsbRuntime(app, scratch)
     mkdirSync(dist)
     const root = join(scratch, 'image')
     mkdirSync(root)

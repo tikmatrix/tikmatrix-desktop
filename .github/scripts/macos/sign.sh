@@ -47,7 +47,12 @@ if [[ ! "$identity" =~ ^[0-9a-fA-F]{40}$ ]]; then
 fi
 args=(--force --timestamp --keychain "$chain" --sign "$identity")
 case "$1" in
-  *.app) args+=(--options runtime --entitlements "$2");;
+  *.app)
+    runtime="$1/Contents/Resources/coredevice"
+    if [[ -d "$runtime" ]]; then
+      python3 -I -B "$(dirname "$0")/sign-runtime.py" "$runtime" "$chain" "$identity"
+    fi
+    args+=(--options runtime --entitlements "$2");;
   *.dmg) ;;
   *) exit 1 ;;
 esac
