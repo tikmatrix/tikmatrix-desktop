@@ -20,6 +20,7 @@ on:
           - observe-regions
           - observe-regions-stop
           - observe-rollout
+          - sync-upgrade
 
 permissions:
   contents: read
@@ -83,6 +84,14 @@ jobs:
           umask 077
           cd "$LAB"
           python3 -B -m unittest discover -s ops -p 'test_shadow_observe*.py' >"$RUNNER_TEMP/observe.log" 2>&1
+      - name: Check sync upgrade
+        if: inputs.action == 'sync-upgrade'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$LAB/ops"
+          python3 -B -m unittest test_shadow_audit test_shadow_deploy >"$RUNNER_TEMP/sync-tests.log" 2>&1
       - name: Operate isolated service
         timeout-minutes: 45
         shell: bash
@@ -96,7 +105,7 @@ jobs:
           cd "$LAB"
           case "$SHADOW_ACTION" in
             observe|observe-stop|observe-regions|observe-regions-stop|observe-rollout) controller=ops/shadow_observe_deploy.py ;;
-            install|stop|resume) controller=ops/shadow_deploy.py ;;
+            install|stop|resume|sync-upgrade) controller=ops/shadow_deploy.py ;;
             *) exit 1 ;;
           esac
           timeout --kill-after=140s 41m python3 -B -u "$controller" "$GITHUB_WORKSPACE/inventory/deploy-config.json" "$SHADOW_ACTION"
