@@ -256,7 +256,8 @@ test('an upload retry uses the same three files and rejects unrecognized files',
   tool('curl', [
     '[[ "$*" == *tikmatrix.pro/1.2.3/TikMatrix%20Pro_1.2.3_universal.* ]]',
     'echo checked >>calls',
-    'if [[ -n "$CORRUPT" ]]; then echo changed >"$8"; else cp "ci/.mac-stage/release/$(basename "$9" | sed "s/%20/ /g")" "$8"; fi'
+    'while [[ "$1" != "-o" ]]; do shift; done',
+    'if [[ -n "$CORRUPT" ]]; then echo changed >"$2"; else cp "ci/.mac-stage/release/$(basename "$3" | sed "s/%20/ /g")" "$2"; fi'
   ].join('\n'))
   // Drop sleep in this isolated process while retaining all retry attempts.
   writeFileSync(join(root, 'no-wait.cjs'), 'Atomics.wait = () => {}')

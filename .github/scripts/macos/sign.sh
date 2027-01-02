@@ -61,6 +61,6 @@ for delay in 0 5 15 30; do
   if [ "$delay" != 0 ]; then sleep "$delay"; fi
   if codesign "${args[@]}" "$1" 2>"$scratch/sign.log"; then exit 0; fi
   cat "$scratch/sign.log" >&2
-  grep -Eiq 'timestamp service|timed out|connection reset|network connection' "$scratch/sign.log" || exit 1
+  grep -Eiq 'timestamp service|a timestamp was expected but was not found|timed out|connection reset|network connection' "$scratch/sign.log" || exit 1
 done
 exit 1

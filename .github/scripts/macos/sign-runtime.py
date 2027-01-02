@@ -18,7 +18,9 @@ def sign(path, chain, identity):
         if result.returncode == 0:
             subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(path)], check=True)
             return
-        if not any(s in result.stderr.lower() for s in ('timestamp service', 'timed out', 'connection reset', 'network connection')):
+        if not any(s in result.stderr.lower() for s in (
+                'timestamp service', 'a timestamp was expected but was not found',
+                'timed out', 'connection reset', 'network connection')):
             break
     raise RuntimeError(result.stderr)
 

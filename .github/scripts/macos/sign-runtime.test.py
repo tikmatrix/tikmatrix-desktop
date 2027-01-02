@@ -3,12 +3,26 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 
 seal = runpy.run_path(str(Path(__file__).with_name('sign-runtime.py')))['seal']
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_timestamp_retry_still_requires_verification(self):
+        sign = runpy.run_path(str(Path(__file__).with_name('sign-runtime.py')))['sign']
+        failed = Mock(returncode=1, stderr='A timestamp was expected but was not found.')
+        with patch('time.sleep'), patch('subprocess.run', side_effect=[failed, Mock(returncode=0), Mock()]) as run:
+            sign('test', 'chain', 'identity')
+            self.assertEqual(run.call_count, 3)
+            for call in run.call_args_list[:2]:
+                self.assertIn('--timestamp', call.args[0])
+            self.assertIn('--verify', run.call_args.args[0])
+        with patch('time.sleep'), patch('subprocess.run', return_value=failed):
+            with self.assertRaises(RuntimeError):
+                sign('test', 'chain', 'identity')
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

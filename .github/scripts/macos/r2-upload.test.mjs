@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { sha } from './common.mjs'
 import { localProxy, put } from './r2-upload.mjs'
 
 const env = { MACOS_RUNNER: 'self-hosted', RUNNER_OS: 'macOS',
@@ -53,4 +57,28 @@ test('private checkpoints use the same proxy and cannot cross prefixes', () => {
 
 test('public request format rejection leaves SDK upload enabled', () => {
   assert.equal(put(file, env, cmd => cmd === '/usr/sbin/scutil' ? system() : { status: 22, stdout: '403 0 1' }), false)
+})
+
+test('large files use private per-process configuration and fail closed on a multipart error', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'test-multipart-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const src = join(dir, 'test.dmg')
+  writeFileSync(src, Buffer.alloc(9 * 1024 ** 2))
+  for (const dest of [file, { bucket: 'tikmatrix-private', key: 'ci/macos/v1/1/2/pro/compile/file.tar.gz' }]) {
+    const obj = { ...dest, file: src, digest: sha(src) }
+    const send = status => (cmd, args, options) => {
+      if (cmd === '/usr/sbin/scutil') return system()
+      assert.equal(cmd, '/opt/homebrew/bin/rclone')
+      assert.equal(args[2], 'store:' + obj.bucket + '/' + obj.key)
+      assert.equal(args[args.indexOf('--s3-chunk-size') + 1], '8Mi')
+      assert(!args.join(' ').includes(env.R2_SECRET))
+      assert.equal(options.env.HTTPS_PROXY, 'http://127.0.0.1:7890')
+      assert.equal(options.env.RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY, env.R2_SECRET)
+      assert(!('RCLONE_CONFIG' in options.env))
+      return { status }
+    }
+    assert.equal(put(obj, { ...env, RCLONE_CONFIG: 'other' }, send(0)), true)
+    assert.throws(() => put(obj, env, send(1)), /multipart upload failed/)
+    assert.throws(() => put({ ...obj, digest: '0'.repeat(64) }, env, send(0)), /source changed/)
+  }
 })

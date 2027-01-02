@@ -3,7 +3,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { put } from './r2-upload.mjs'
+import { localProxy, put } from './r2-upload.mjs'
 import { command, context, output, retry, sha } from './common.mjs'
 
 const tools = dirname(fileURLToPath(import.meta.url))
@@ -212,17 +212,18 @@ export function distribution({ pubkey, dist, dmg, updater }) {
   return expected
 }
 
-function checkRemote(ctx) {
+function verifyRemote(ctx, file) {
   const scratch = temp()
   try {
-    for (const file of distribution(ctx)) {
-      const dest = join(scratch, 'download')
-      const url = 'https://api.tikmatrix.com/front-api/release/' + ctx.prefix + '/' + encodeURIComponent(basename(file))
-      retry('Published file check', () => {
-        run('curl', ['-q', '--fail', '--silent', '--show-error', '--max-time', '180', '-o', dest, url])
-        assert.equal(sha(dest), sha(file), 'Uploaded file mismatch')
-      })
-    }
+    const dest = join(scratch, 'download')
+    const url = 'https://api.tikmatrix.com/front-api/release/' + ctx.prefix + '/' + encodeURIComponent(basename(file))
+    const proxy = localProxy()
+    const route = proxy ? ['--proxy', proxy, '--noproxy', ''] : []
+    run('curl', ['-q', '--fail', '--silent', '--show-error', '--connect-timeout', '15',
+      '--max-time', proxy ? '900' : '180', '--speed-limit', '1024', '--speed-time', '60',
+      '--write-out', 'Release download: %{size_download} bytes in %{time_total}s\n',
+      ...route, '-o', dest, url])
+    assert.equal(sha(dest), sha(file), 'Uploaded file mismatch')
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -264,11 +265,21 @@ export function main(task) {
     case 'upload-local':
       for (const file of distribution(ctx)) {
         const key = ctx.prefix + '/' + basename(file)
+        if (Number(process.env.GITHUB_RUN_ATTEMPT) > 1 && localProxy()) {
+          try {
+            verifyRemote(ctx, file)
+            console.log('Reusing verified upload', basename(file))
+            continue
+          } catch {
+            console.log('Could not verify previous upload, uploading', basename(file))
+          }
+        }
         if (!put({ bucket: 'matrix', key, file, digest: sha(file) })) return
       }
       return output('uploaded', 'true')
     case 'confirm-upload':
-      return checkRemote(ctx)
+      for (const file of distribution(ctx)) retry('Published file check', () => verifyRemote(ctx, file))
+      return
     default:
       throw new Error('Unknown macOS stage')
   }

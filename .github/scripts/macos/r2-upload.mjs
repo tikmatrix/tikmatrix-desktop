@@ -1,5 +1,33 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { statSync } from 'node:fs'
+import { sha } from './common.mjs'
+
+const rclone = '/opt/homebrew/bin/rclone'
+
+// A single PUT of the universal app can outlive a connection. Keep retries
+// within one multipart session, including for private build checkpoints.
+function multipart({ bucket, key, file, digest }, env, proxy, spawn) {
+  assert.equal(sha(file), digest, 'Upload source changed')
+  const result = spawn(rclone, ['copyto', file, 'store:' + bucket + '/' + key,
+    '--config', '/dev/null', '--s3-no-check-bucket', '--no-traverse', '--ignore-times',
+    '--s3-upload-cutoff', '8Mi', '--s3-chunk-size', '8Mi', '--s3-upload-concurrency', '3',
+    '--contimeout', '15s', '--timeout', '90s', '--low-level-retries', '8', '--retries', '2'], {
+    env: {
+      PATH: env.PATH, HTTPS_PROXY: proxy,
+      RCLONE_CONFIG_STORE_TYPE: 's3', RCLONE_CONFIG_STORE_PROVIDER: 'Cloudflare',
+      RCLONE_CONFIG_STORE_REGION: 'auto',
+      RCLONE_CONFIG_STORE_ENDPOINT: 'https://' + env.R2_ACCOUNT + '.r2.cloudflarestorage.com',
+      RCLONE_CONFIG_STORE_ACCESS_KEY_ID: env.R2_ACCESS,
+      RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY: env.R2_SECRET
+    },
+    stdio: 'ignore', timeout: 30 * 60 * 1000
+  })
+  if (result.error?.code === 'ENOENT') return false
+  console.log('R2 multipart via local proxy', { bytes: statSync(file).size, exit: result.status })
+  assert.equal(result.status, 0, 'R2 multipart upload failed')
+  return true
+}
 
 // Read at upload time, including for an already-running listener. Don't propagate
 // operator environment variables or change the proxy for other steps.
@@ -25,6 +53,10 @@ export function put({ bucket, key, file, digest }, env = process.env, spawn = sp
   assert((bucket === 'tikmatrix-private' && key.startsWith('ci/macos/v1/')) ||
     (bucket === 'matrix' && key.startsWith('desktop/')))
   assert(key.split('/').every(part => /^[a-z0-9][a-z0-9._ -]*$/i.test(part)))
+  if (statSync(file, { throwIfNoEntry: false })?.size > 8 * 1024 ** 2) {
+    if (multipart({ bucket, key, file, digest }, env, proxy, spawn)) return true
+    console.warn('Install rclone with Homebrew on the dedicated Mac for multipart uploads')
+  }
   const url = 'https://' + account + '.r2.cloudflarestorage.com/' + bucket + '/' +
     key.split('/').map(encodeURIComponent).join('/')
   for (let i = 0; i < 4; i++) {
