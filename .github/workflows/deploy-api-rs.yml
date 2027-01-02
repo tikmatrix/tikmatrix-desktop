@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      enable_raft_backend:
+        description: "Compile tikmatrix-api-rs with --features raft-backend (runtime still defaults to DB_BACKEND=turso)"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -136,7 +141,13 @@ jobs:
           components: rustfmt
 
       - name: Build release
-        run: cd tikmatrix-platform && cargo build -p tikmatrix-api-rs --release
+        run: |
+          cd tikmatrix-platform
+          if [[ "${{ inputs.enable_raft_backend }}" == "false" ]]; then
+            cargo build -p tikmatrix-api-rs --release
+          else
+            cargo build -p tikmatrix-api-rs --release --features raft-backend
+          fi
 
       - name: Upload binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

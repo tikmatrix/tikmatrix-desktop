@@ -1,0 +1,255 @@
+name: Deploy sqlite-raft Cluster Service
+run-name: ${{ github.actor }} is running sqlite-raft (${{ inputs.action }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch or commit SHA in tikmatrix/tikmatrix-platform"
+        required: false
+        default: "main"
+        type: string
+      server:
+        description: "Target server (leave empty for rolling order: dublin -> us -> sgp)"
+        required: false
+        type: choice
+        options:
+          - ""
+          - server-dublin
+          - server-us
+          - server-sgp
+      action:
+        description: "Cluster operation"
+        required: false
+        default: "deploy-binary"
+        type: choice
+        options:
+          - deploy-binary
+          - check-config
+          - status
+          - reload
+
+concurrency:
+  group: deploy-sqlite-raft
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      servers: ${{ steps.get-servers.outputs.servers }}
+    steps:
+      - name: Checkout LinuxConfig repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/LinuxConfig
+          token: ${{ secrets.REPO_TOKEN }}
+          sparse-checkout: deploy-config.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: LinuxConfig
+
+      - name: Determine target servers
+        id: get-servers
+        run: |
+          CONFIG=$(cat LinuxConfig/deploy-config.json)
+          SELECTED_SERVER="${{ github.event.inputs.server }}"
+
+          if [[ -n "$SELECTED_SERVER" ]]; then
+            SERVERS=$(echo "$CONFIG" | jq -c --arg target "$SELECTED_SERVER" '[.servers[] | select(.id == $target)]')
+          else
+            SERVERS=$(echo "$CONFIG" | jq -c '["server-dublin","server-us","server-sgp"] as $order | [$order[] as $id | .servers[] | select(.id == $id)]')
+          fi
+
+          if [[ -z "$SERVERS" || "$SERVERS" == "[]" || "$SERVERS" == "null" ]]; then
+            echo "Error: No servers found"
+            exit 1
+          fi
+
+          echo "servers=$SERVERS" >> $GITHUB_OUTPUT
+
+  build:
+    if: inputs.action == 'deploy-binary'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout sqlite-raft source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/tikmatrix-platform
+          token: ${{ secrets.REPO_TOKEN }}
+          ref: ${{ inputs.branch }}
+          sparse-checkout: labs/sqlite-raft
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: tikmatrix-platform
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: stable
+
+      - name: Build sqlite-raft-lab release binary
+        run: |
+          cd tikmatrix-platform/labs/sqlite-raft
+          cargo build --release --locked --bin sqlite-raft-lab
+
+      - name: Upload sqlite-raft-lab binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sqlite-raft-lab-binary
+          path: tikmatrix-platform/labs/sqlite-raft/target/release/sqlite-raft-lab
+          retention-days: 1
+
+  operate:
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success' && (inputs.action != 'deploy-binary' || needs.build.result == 'success')
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        server: ${{ fromJson(needs.prepare.outputs.servers) }}
+      max-parallel: 1
+      fail-fast: true
+    steps:
+      - name: Checkout LinuxConfig templates
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tikmatrix/LinuxConfig
+          token: ${{ secrets.REPO_TOKEN }}
+          sparse-checkout: |
+            shell/lib-common.sh
+            sqlite-raft/sqlite-raft.service
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: LinuxConfig
+
+      - name: Download sqlite-raft-lab binary
+        if: inputs.action == 'deploy-binary'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sqlite-raft-lab-binary
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+      - name: Run ${{ inputs.action }} on ${{ matrix.server.id }}
+        env:
+          ACTION: ${{ inputs.action }}
+          SSH_KEY_FILE: ~/.ssh/deploy_key
+        run: |
+          set -euo pipefail
+          SERVER_ID="${{ matrix.server.id }}"
+          SERVER_HOST="${{ matrix.server.host }}"
+          SERVER_PORT="${{ matrix.server.port }}"
+          SERVER_USER="${{ matrix.server.user }}"
+
+          source ./LinuxConfig/shell/lib-common.sh
+
+          if [[ "$ACTION" == "deploy-binary" ]]; then
+            chmod +x ./sqlite-raft-lab
+            scp_upload "$SERVER_HOST" "$SERVER_PORT" "$SERVER_USER" "$SSH_KEY_FILE" \
+              "sqlite-raft-lab" "sqlite-raft-lab.tmp"
+            scp_upload "$SERVER_HOST" "$SERVER_PORT" "$SERVER_USER" "$SSH_KEY_FILE" \
+              "LinuxConfig/sqlite-raft/sqlite-raft.service" "sqlite-raft.service.tmp"
+          fi
+
+          ssh -i "$SSH_KEY_FILE" -p "$SERVER_PORT" \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ConnectTimeout=10 \
+            "$SERVER_USER@$SERVER_HOST" bash -s "$ACTION" << 'EOF'
+          set -euo pipefail
+          ACTION="$1"
+
+          run_check_config() {
+            sudo -u sqlite-raft bash -c '
+              set -euo pipefail
+              set -a
+              source /etc/sqlite-raft/r2.env
+              set +a
+              LAB_SECURE_CONFIG=/etc/sqlite-raft/node.json \
+              LAB_BACKUP_KEYRING=/etc/sqlite-raft/backup-keys.json \
+              LAB_REQUIRE_BACKUP=1 \
+              LAB_R2_SECRET_ACCESS_KEY_FILE=/etc/sqlite-raft/r2.key \
+              exec /usr/local/bin/sqlite-raft-lab check-config
+            '
+          }
+
+          case "$ACTION" in
+            deploy-binary)
+              if ! id -u sqlite-raft >/dev/null 2>&1; then
+                sudo useradd --system --no-create-home --shell /usr/sbin/nologin sqlite-raft
+              fi
+              sudo install -d -o sqlite-raft -g sqlite-raft -m 0700 /var/lib/sqlite-raft
+              sudo install -d -o root -g sqlite-raft -m 0750 /etc/sqlite-raft
+              sudo install -o root -g root -m 0755 ~/sqlite-raft-lab.tmp /usr/local/bin/sqlite-raft-lab.new
+              sudo mv -f /usr/local/bin/sqlite-raft-lab.new /usr/local/bin/sqlite-raft-lab
+              rm -f ~/sqlite-raft-lab.tmp
+              sudo install -o root -g root -m 0644 ~/sqlite-raft.service.tmp /etc/systemd/system/sqlite-raft.service
+              rm -f ~/sqlite-raft.service.tmp
+              sudo systemctl daemon-reload
+
+              if sudo test -f /etc/sqlite-raft/node.json && sudo test -f /etc/sqlite-raft/r2.env; then
+                run_check_config
+                if sudo systemctl is-active --quiet sqlite-raft.service; then
+                  sudo systemctl restart sqlite-raft.service
+                  sudo systemctl is-active --quiet sqlite-raft.service
+                fi
+              else
+                echo "Binary and systemd unit staged; waiting for offline PKI (/etc/sqlite-raft/node.json & r2.env) before check-config/start."
+              fi
+              ;;
+            check-config)
+              run_check_config
+              echo "check-config OK"
+              ;;
+            status)
+              sudo systemctl status sqlite-raft.service --no-pager || true
+              free -h
+              df -h / /var/lib/sqlite-raft 2>/dev/null || df -h /
+              sudo wg show wg0 || true
+              ;;
+            reload)
+              run_check_config
+              sudo systemctl reload sqlite-raft.service
+              sudo systemctl is-active --quiet sqlite-raft.service
+              ;;
+            *)
+              echo "Unknown action: $ACTION" >&2
+              exit 1
+              ;;
+          esac
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+  notify:
+    needs: [prepare, build, operate]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Send Telegram notification
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          RESULTS='${{ toJson(needs) }}'
+          if echo "$RESULTS" | grep -q '"failure"'; then ICON="❌"; \
+          elif echo "$RESULTS" | grep -q '"cancelled"'; then ICON="⚠️"; \
+          else ICON="✅"; fi
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          MSG=$(printf '%s\n%s\n%s' \
+            "${ICON} ${{ github.workflow }}" \
+            "Action: ${{ inputs.action }} | Server: ${{ inputs.server || 'all' }}" \
+            "Run: ${RUN_URL}")
+          curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            --data-urlencode 'link_preview_options={"is_disabled":true}' \
+            --data-urlencode "text=${MSG}"
